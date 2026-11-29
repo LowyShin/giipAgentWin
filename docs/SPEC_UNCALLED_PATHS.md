@@ -9,9 +9,9 @@ giipAgentWin 레포 안에서 **현재 어떤 진입점으로도 도달하지 �
 
 > **"죽은 코드"라고 부르지 않습니다.** 호출되지 않는 것과 불필요한 것은 다릅니다.
 > 실제로 이 5개 파일은 호출되지 않는 동안 **정의 없는 함수 호출 결함 4계열을 숨기고 있었고**,
-> giip #2546 / #2556 조사에서야 드러났습니다(아래 "숨어 있던 결함" 절).
+> giip 2546 / #2556 조사에서야 드러났습니다(아래 "숨어 있던 결함" 절).
 
-- 관련 이슈: giip #2556 (본 문서), giip #2546 (CQE 실행기 복원), giip-967 (실행 이력 화면 연동)
+- 관련 이슈: giip 2556 (본 문서), giip 2546 (CQE 실행기 복원), giip-967 (실행 이력 화면 연동)
 - 상위 사양서: [`docs/SPEC_AND_CHECKLIST.md`](./SPEC_AND_CHECKLIST.md)
 - 레포 토폴로지 규칙: `lowyworkenv/.agent/rules/42_giipagentwin_repo_topology.md`
 
@@ -28,7 +28,7 @@ giipAgentWin 레포 안에서 **현재 어떤 진입점으로도 도달하지 �
              └─ giipscripts/modules/
                   Step 1   CleanState.ps1
                   Step 2   CqeGet.ps1
-                  Step 2.5 CqeRun.ps1              ← giip #2546 에서 추가
+                  Step 2.5 CqeRun.ps1              ← giip 2546 에서 추가
                   Step 3~7 DbMonitor / ProcessList / DbConnectionList /
                            HostConnectionList / CollectEnhancedMetrics
 
@@ -57,8 +57,8 @@ lib/Discovery.ps1         (dot-source 0건, Invoke-Discovery 호출처 0건)
 | **2025-12-14** | **`bc813d8`** | "Refactor DbConnectionList: Use shared KVS library and save payloads". `lib/Kvs.ps1` 190줄 재작성으로 **`Send-KVSPut`(→`Invoke-GiipKvsPut` 개명) 과 `Save-ExecutionLog`(소실) 정의가 동시에 제거**됨. 호출부 9곳은 갱신 안 됨 |
 | **2026-04-08** | **`95a5560`** | `lib/Common.ps1` 전면 재작성. **`Get-SystemInfo` / `Update-ConfigLssn` 정의 소실**. `lib/Worker.ps1` 호출부는 그대로 |
 | 2026-07-28 | `82db711` | Task Scheduler 액션이 `powershell.exe` → `wscript.exe` + `giipAgent3-silent.vbs`(창 깜빡임 제거) |
-| 2026-09-15 | `f0ebbc5` | giip #2546. `lib/ScriptRunner.ps1` 분리 + **`lib/ExecutionLog.ps1` 신설**(`Save-ExecutionLog` 정의 복원) + `giipscripts/modules/CqeRun.ps1` 추가 |
-| 2026-09-15 | 본 작업 | giip #2556. 숨어 있던 결함 수정 + 본 사양서 작성 |
+| 2026-09-15 | `f0ebbc5` | giip 2546. `lib/ScriptRunner.ps1` 분리 + **`lib/ExecutionLog.ps1` 신설**(`Save-ExecutionLog` 정의 복원) + `giipscripts/modules/CqeRun.ps1` 추가 |
+| 2026-09-15 | 본 작업 | giip 2556. 숨어 있던 결함 수정 + 본 사양서 작성 |
 
 **연표에서 읽을 수 있는 것**: 5개 파일이 도달 불가가 된 시점(2025-12-11)이, 정의가 사라진 시점
 (2025-12-14 / 2026-04-08)보다 **앞섭니다**. 그래서 이후의 재작성들이 호출부를 깨뜨렸는데도
@@ -92,7 +92,7 @@ Windows 에이전트의 **데몬형 진입점**. 프로세스가 죽지 않고 �
 (아래 2-(c) 참조). 로컬 로그만 이 파일 경유로 남는다.
 
 - 로컬 로그 파일: `<레포 상위폴더>\giipLogs\giipAgentWin_<yyyyMMdd>.log`
-  (`lib/Common.ps1` 의 `Write-GiipLog`, giip #2338 에서 파일 기록 추가)
+  (`lib/Common.ps1` 의 `Write-GiipLog`, giip 2338 에서 파일 기록 추가)
 
 ### (d) 그 저장물을 어디서 읽어 쓰는가
 `lib/Worker.ps1` 과 동일 — **현재 소비처 없음**. 근거는 2-(d) 참조.
@@ -104,14 +104,14 @@ Windows 에이전트의 **데몬형 진입점**. 프로세스가 죽지 않고 �
   그 이전 **2025-08-28 `f7f8102` ~ 2025-12-11** 사이에는 이 파일이 실제 운영 진입점이었다.
 - **(g) 왜 안 쓰이나**: 상주 데몬 방식을 버리고 **Task Scheduler 5분 주기 단발 실행** 방식으로
   전환했기 때문이다. 상주 프로세스는 죽으면 아무도 되살리지 않는 반면 Task Scheduler 는 매 주기
-  새로 띄우므로 복원력이 높다(참고: `docs/task-scheduler-multiple-instances.md`, giip #2338 의
+  새로 띄우므로 복원력이 높다(참고: `docs/task-scheduler-multiple-instances.md`, giip 2338 의
   giipAgent3 hang 인시던트).
   현재 등록된 작업은 `GIIP Agent Task (v3)` 하나이고, 액션은
   `conhost.exe --headless powershell.exe giipAgent3-launcher.ps1` → `giipAgent3.ps1` 이다
   (2026-07-28~09-29 에는 wscript.exe + vbs 래퍼였으나 보안 프로그램 차단 위험으로 제거).
   - **의도적 대체였는가?** 진입점 전환 자체는 의도적이다(같은 커밋에서 등록 대상을 명시적으로 바꿨다).
     다만 **기능 이식은 완결되지 않았다** — 큐 "실행" 단계에 해당하는
-    `giipscripts/modules/CqeRun.ps1` 은 2026-09-15 `f0ebbc5`(giip #2546)에서야 추가됐다.
+    `giipscripts/modules/CqeRun.ps1` 은 2026-09-15 `f0ebbc5`(giip 2546)에서야 추가됐다.
     즉 2025-12-11 ~ 2026-09-15 약 9개월간 운영 경로는 큐를 **받아만 놓고 실행하지 않았다**.
 
 ### 현재 호출 상태 (실측)
@@ -130,7 +130,7 @@ Windows 에이전트의 **데몬형 진입점**. 프로세스가 죽지 않고 �
   (`giipAgentWin.ps1` 458줄을 `Common.ps1` 158줄 + `Worker.ps1` 185줄로 분리)
 - 연관 giip 번호: **근거 미상** (커밋 메시지에 giip 번호 없음).
   이후 수정 커밋에는 번호가 있다 — `8a079f5`(2026-07-01, KVSPut 4-파라미터 표준 복원),
-  `f0ebbc5`(2026-09-15, giip #2546 로 `Invoke-ScriptBlock` 을 `ScriptRunner.ps1` 로 분리)
+  `f0ebbc5`(2026-09-15, giip 2546 로 `Invoke-ScriptBlock` 을 `ScriptRunner.ps1` 로 분리)
 
 ### (b) 무엇을 처리하는가
 - **입력**: `$Config` (hashtable: `lssn` / `sk` / `apiaddrv2` 등), CQE 큐 응답 원문 문자열
@@ -191,7 +191,7 @@ Windows 에이전트의 **데몬형 진입점**. 프로세스가 죽지 않고 �
   다만 **동등한 이식은 아니다**:
   - `CqeGet.ps1` 은 `mslsn` / `mssn` / `script_type` / `ms_body` 를 `data/queue.json` 에 보존하는 반면,
     `Get-QueueItem` 은 원문 문자열 하나만 돌려주고 `Invoke-AgentTask` 가 `QSN||TYPE||BODY` 로 쪼갠다.
-  - 실행 로직 `Invoke-ScriptBlock` 은 giip #2546 에서 `lib/ScriptRunner.ps1` 로 **추출**되어
+  - 실행 로직 `Invoke-ScriptBlock` 은 giip 2546 에서 `lib/ScriptRunner.ps1` 로 **추출**되어
     `CqeRun.ps1` 과 공유된다. 그래서 이 파일도 지금은 그것을 dot-source 한다
     (60초 하드코딩 → `cqetimeoutsec` 기본 600초, stdout 비동기 읽기, `cmdui`/`ps1ui` 타입 추가).
   - 결과 보고 방식은 이식되지 않았다 — `Report-TaskResult`(`giipAgentLog`) 대신
@@ -249,7 +249,7 @@ CQE 큐 조회 API 의 얇은 래퍼(`Get-Queue` 1개 함수). `scripts/NormalMo
   giip-967 형식(`kvslist?...&mslsn=<mslsn>`)을 만들 수 없다.
   `CqeGet.ps1` 은 이 4개 필드를 모두 `data/queue.json` 에 보존한다.
 
-### 알려진 동작 특성 (giip #2556 조사, 이번에 수정하지 않음)
+### 알려진 동작 특성 (giip 2556 조사, 이번에 수정하지 않음)
 `Get-Queue` 의 `if ($response.data -and $response.data.Count -gt 0)` 분기는 **실제로는 타지 않는다.**
 `lib/Common.ps1` 의 `Invoke-GiipApiV2` 가 이미 `$response.data[0]` 로 한 겹 벗겨서 돌려주기 때문이다
 (giip-issue #922 에서 추가된 `-RawList` 스위치가 이 언랩을 끄는 용도다).
@@ -347,9 +347,9 @@ API 커맨드 **`KVSPut kType kKey kFactor kValue`** → giipdb SP `pApiKVSPutby
   `giipscripts/modules/` 의 모듈 2개로 나뉘었다:
   - Step 2 `CqeGet.ps1` (조회 → `data/queue.json`)
   - Step 2.5 `CqeRun.ps1` (실행)
-  - **`CqeRun.ps1` 은 2026-09-15 `f0ebbc5`(giip #2546)에서야 추가됐다.**
+  - **`CqeRun.ps1` 은 2026-09-15 `f0ebbc5`(giip 2546)에서야 추가됐다.**
     즉 2025-12-11 재설계 시점에 **실행 단계가 이식되지 않은 채** 남아 있었고,
-    그 공백(큐를 받아만 놓고 다음 회차 `CleanState` 가 지워버림)이 giip #2546 에서 드러났다.
+    그 공백(큐를 받아만 놓고 다음 회차 `CleanState` 가 지워버림)이 giip 2546 에서 드러났다.
     이것은 의도적 폐기가 아니라 **이식 누락**이다.
 
 ---
@@ -430,7 +430,7 @@ API 커맨드 **`KVSPut kType kKey kFactor kValue`** → giipdb SP `pApiKVSPutby
 - **(g)** **자동탐색 기능 자체는 폐기되지 않았다. 별도 경로로 살아 있다.**
   - 레포 루트의 **`giip-auto-discover.ps1`** 이 **같은** `giipscripts/auto-discover-win.ps1` 을
     실행하고, 결과를 **`AgentAutoRegister`** API 로 보낸다.
-  - ⚠️ **"살아 있다"는 코드가 존재한다는 뜻이지, 실제로 동작해 왔다는 뜻은 아니다** (giip #3559).
+  - ⚠️ **"살아 있다"는 코드가 존재한다는 뜻이지, 실제로 동작해 왔다는 뜻은 아니다** (giip 3559).
     이 경로는 2026-11-13 전까지 Task Scheduler 등록만 되어 있고 **한 번도 성공하지 못했다**
     — 설정 파일 탐색 위치 오류(저장소 루트만 찾음)와 dispatcher 가 읽지 않는 API 호출 경로
     (`cmd=` 파라미터, cfg 에 없는 `apiaddr` 키) 때문이었다. 상세·수정 내용은
@@ -446,7 +446,7 @@ API 커맨드 **`KVSPut kType kKey kFactor kValue`** → giipdb SP `pApiKVSPutby
 
 ---
 
-## 6. 숨어 있던 결함 — giip #2556 에서 고친 것
+## 6. 숨어 있던 결함 — giip 2556 에서 고친 것
 
 5개 파일은 호출되지 않는 동안 **정의 없는 함수 호출 3종 + 스코프 오류 1종**을 숨기고 있었습니다.
 모두 "호출됐다면 반드시 에러났을" 결함이며, 도달 불가라 아무도 만나지 않았습니다.
@@ -464,7 +464,7 @@ Windows PowerShell 5.1 의 `[System.Management.Automation.Language.Parser]::Pars
 | D1 | `lib/Worker.ps1:34` | `Get-SystemInfo` **정의 0건** | 2026-04-08 `95a5560` 이 `lib/Common.ps1` 전면 재작성하며 정의 소실(원래 `1558e27` 에 있었음) | `lib/Common.ps1` 에 원본 정의 복원 |
 | D2 | `lib/Worker.ps1:121` | `Update-ConfigLssn` **정의 0건** | 위와 동일 커밋 | `lib/Common.ps1` 에 원본 정의 복원 |
 | D3 | `lib/Discovery.ps1:77` | `Send-KVSPut` **정의 0건** (실제 이름은 `Invoke-GiipKvsPut`, 파라미터명도 `-Type/-Key/-Factor/-Value` 로 다름) | 2025-12-14 `bc813d8` 이 `lib/Kvs.ps1` 재작성하며 개명, 호출부 미갱신 | `Invoke-GiipKvsPut` 로 교정 |
-| D4 | `lib/Discovery.ps1` (3곳) | `Save-ExecutionLog` 호출하면서 `lib/ExecutionLog.ps1` **dot-source 0건** | 정의는 `bc813d8` 에서 소실 → giip #2546 `f0ebbc5` 에서 복원됐으나 이 파일은 로드하지 않음 | dot-source 가드 추가 |
+| D4 | `lib/Discovery.ps1` (3곳) | `Save-ExecutionLog` 호출하면서 `lib/ExecutionLog.ps1` **dot-source 0건** | 정의는 `bc813d8` 에서 소실 → giip 2546 `f0ebbc5` 에서 복원됐으나 이 파일은 로드하지 않음 | dot-source 가드 추가 |
 | D5 | `scripts/NormalMode.ps1` (6곳) | `Save-ExecutionLog` 호출하면서 **dot-source 0건**. `$ErrorActionPreference='Stop'` 이라 L45 첫 호출에서 즉시 종료 | 위와 동일 | `lib/ExecutionLog.ps1` dot-source 추가 |
 | D6 | `lib/Discovery.ps1:23` | **함수 내부**에서 `$MyInvocation.MyCommand.Path` 사용 → PS 5.1 에서 함수 스코프의 그 값은 `$null` → `Split-Path` 가 예외 | 도입 시점(2025-12-10 `ef30c46`)부터 | `$PSScriptRoot` 로 교정 |
 | D7 | `lib/Discovery.ps1:9` | 로드 가드가 `Send-KVSPut` 존재 여부를 봄 → `Kvs.ps1` 이 이미 로드돼 있어도 매번 재로드(무해하나 의도와 다름) | 도입 시점부터 | 실제 정의명 `Invoke-GiipKvsPut` 으로 교정 |

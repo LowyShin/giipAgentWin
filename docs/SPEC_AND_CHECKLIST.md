@@ -5,16 +5,16 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 > **현재 호출되지 않는 경로 5개**(`giipAgentWin.ps1`, `lib/Worker.ps1`, `lib/Cqe.ps1`,
 > `scripts/NormalMode.ps1`, `lib/Discovery.ps1`)의 용도·처리·저장위치·소비처와,
 > 왜 만들어졌고 언제부터 왜 안 쓰이게 됐는지는
-> **[`docs/SPEC_UNCALLED_PATHS.md`](./SPEC_UNCALLED_PATHS.md)** 에 있습니다(giip #2556).
+> **[`docs/SPEC_UNCALLED_PATHS.md`](./SPEC_UNCALLED_PATHS.md)** 에 있습니다(giip 2556).
 > 그 문서에는 도달 불가 상태로 숨어 있던 결함 7건과 수정 내역도 함께 기록돼 있습니다.
 
 ## 1. 코어 에이전트 및 오케스트레이션
 
-### 1.1 구조 원칙 (giip #6163 — Lowy 지시 2026-11-22)
+### 1.1 구조 원칙 (giip 6163 — Lowy 지시 2026-11-22)
 - **메인 태스크(슈퍼바이저)는 가볍고 안정적으로 유지**한다. 실제 작업은 언제든 **종료·리셋**할 수 있는
   서브 태스크(워커)가 수행한다.
 - 한 Step 이 멈춰도 **그 Step(과 그 자식 프로세스 트리)만** 강제 종료되고 **다음 Step 은 계속**된다
-  (giip #5924 — Step 7 의 행 하나가 3일간 전체 사이클을 정지시킨 사고의 근본 해결).
+  (giip 5924 — Step 7 의 행 하나가 3일간 전체 사이클을 정지시킨 사고의 근본 해결).
 - 슈퍼바이저는 무거운 작업(WMI 조회, 외부 도구 실행, 대용량 수집)을 **직접 하지 않는다** —
   그 일은 전부 워커 프로세스(= Step 모듈) 안에서 일어난다.
 
@@ -133,7 +133,7 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 ### 1.8 공통 라이브러리 (모든 Step 공통)
 - **상태 관리 (State Management)**: `giipscripts/modules/CleanState.ps1` (Step 1)
   - `data/` 디렉토리 내의 이전 실행 파일(`queue.json`, `task_result.json` 등) 삭제 및 7일 경과된 로그 정리.
-  - giip #2546: **내용이 있는 `queue.json`을 지우게 되면 WARN 로그**를 남긴다. 정상 흐름이라면 `CqeRun`이 같은 실행 안에서 이미 소비했어야 하므로, 이 WARN 은 "받아만 놓고 실행하지 않은 작업을 버리는 중"이라는 회귀 신호다.
+  - giip 2546: **내용이 있는 `queue.json`을 지우게 되면 WARN 로그**를 남긴다. 정상 흐름이라면 `CqeRun`이 같은 실행 안에서 이미 소비했어야 하므로, 이 WARN 은 "받아만 놓고 실행하지 않은 작업을 버리는 중"이라는 회귀 신호다.
 - **설정 로드 (Config Loader)**: `lib/Common.ps1` -> `Get-GiipConfig`
   - `giipAgent.cfg` 파일을 탐색 우선순위(Parent > UserProfile > Local)에 따라 파싱.
 - **API 통신**: `lib/Common.ps1` -> `Invoke-GiipApiV2`
@@ -142,7 +142,7 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 ## 2. 원격 명령 실행 (CQE 시스템)
 - **명령 수집 (CqeGet)**: `giipscripts/modules/CqeGet.ps1`
   - `CQEQueueGet` 커맨드를 통해 실행 대기 중인 명령을 가져와 `data/queue.json`에 저장(`mslsn`/`mssn`/`script_type`/`ms_body`).
-- **명령 실행 (CqeRun)**: `giipscripts/modules/CqeRun.ps1` — giip #2546 에서 복원
+- **명령 실행 (CqeRun)**: `giipscripts/modules/CqeRun.ps1` — giip 2546 에서 복원
   - `data/queue.json`을 읽어 `ms_body`를 `script_type`에 맞는 임시 파일로 쓰고 실행한다.
   - **실행 전에 `data/queue_last.json`으로 옮겨 같은 실행 안에서 큐를 소비한다.** 다음 회차 `CleanState`가 미실행 큐를 지워 유실시키는 창을 없애기 위함이다(이 버그가 몇 달간 조용했던 구조 자체를 제거).
   - `{{sk}}` / `{{lssn}}` 플레이스홀더를 `giipAgent.cfg` 값으로 치환한다.
@@ -160,7 +160,7 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 - **실행기 라이브러리**: `lib/ScriptRunner.ps1` (`Invoke-ScriptBlock`), 실행 이력: `lib/ExecutionLog.ps1` (`Save-ExecutionLog`)
   - 실행 이력은 KVS `kFactor='giipagent'` 에 `{"event_type":"script_execution","details":{"script_type","exit_code","execution_time_seconds","mslsn","mssn","mode","success","output"}}` 형태로 남는다(Linux 에이전트 `lib/kvs.sh` `save_execution_log()` 와 동일 의미론).
   - giipv3 `cqelsvrRunList` 화면의 **[KVS]** 버튼이 `/{locale}/kvslist?kKey=<lssn>&kFactor=giipagent&mslsn=<mslsn>` 로 이동하므로, 이 형식이어야 화면에서 실행 결과가 보인다(giip-967).
-- **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip #2561
+- **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip 2561
   | 필드 | 의미 | 주의 |
   |---|---|---|
   | `active` | 큐 배급 대상 여부. `1` 이면 `CQEQueueGet` 이 이 lssn 의 활성 항목을 **로테이션으로 계속 배급**한다 | **on-demand(force-run) 전용 스크립트는 `active=0` 이어야 한다.** `1` 로 두면 영구 반복된다 |
@@ -168,10 +168,10 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   | `repeat` | `1` 이면 1회 실행 후 비활성화되는 1회성 등록 | 검증용 임시 등록에 쓴다 |
   | `script_type` | 큐 배급 시 실제로 쓰이는 값은 이 컬럼이 **아니라** `tMgmtScript.msType` 이다(위 "정규화" 항목) | 화면에서 고른 값과 실행 타입이 다를 수 있다 |
 
-  giip #2561 실측 사고: `mslSn=8039`(msSn=6096, `cleanup-stale-worktrees.cqe`)는 스크립트 본문 첫
+  giip 2561 실측 사고: `mslSn=8039`(msSn=6096, `cleanup-stale-worktrees.cqe`)는 스크립트 본문 첫
   줄이 스스로 `On-demand only (force-run)` 이라고 선언하는데 `active=1, interval=0` 으로 등록돼
   있어, **파괴적인 worktree 정리가 약 15분마다 무인으로 반복 실행**되고 있었다.
-- **CQE 스크립트 본문 작성 규칙** — giip #2561
+- **CQE 스크립트 본문 작성 규칙** — giip 2561
   1. **본문을 `tMgmtScript.msBody` 에만 두지 않는다.** DB 안의 본문은 리뷰·이력·롤백이 불가능하고
      레포의 규칙·테스트 어느 것에도 닿지 않는다. 정본은 git-tracked 파일에 두고 `msBody` 는 그
      파일을 호출하는 **얇은 런처**로 만든다(정본 폴더: `lowyworkenv/scripts/cqe/`).
@@ -201,18 +201,18 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   → `lib/Common.ps1:Invoke-GiipApiV2` → giipfaw SK 인증 디스패처 → giipdb
   `SP/pApiAgentAutoRegisterBySK.sql` → `tLSSvr`(LSSpec*·LSNIFGlobal/LSNIFLocal) + `tKVS`
   (`kFactor='auto_discover_result'`).
-  - giip #3559: 이 태스크는 등록만 되어 있었고 **한 번도 성공한 적이 없었다**(아래 두 결함).
+  - giip 3559: 이 태스크는 등록만 되어 있었고 **한 번도 성공한 적이 없었다**(아래 두 결함).
     고친 뒤에도 서버 SP 가 읽는 키가 빠지면 UPDATE 가 해당 컬럼을 NULL 로 덮어쓴다.
 - **설정 파일 위치**: `lib/Common.ps1:Get-GiipConfig` — `giipAgent.cfg` 를
   **① 저장소 상위 폴더 → ② `%USERPROFILE%` → ③ 저장소 루트** 순으로 찾는다
   (머리글에 `SAMPLE` 이 있는 파일은 템플릿으로 간주해 건너뛴다).
-  - giip #3559: 예전 `giip-auto-discover.ps1` 는 저장소 루트만 찾아 "Configuration file not
+  - giip 3559: 예전 `giip-auto-discover.ps1` 는 저장소 루트만 찾아 "Configuration file not
     found" 로 종료했다(로그 기록보다 앞에서 끝나서 실패 흔적조차 안 남았다).
     → 저장소 표준 로더(`Get-GiipConfig`)를 쓰도록 수정.
 - **API 호출 경로**: `Invoke-GiipApiV2 -Config <cfg> -CommandText "AgentAutoRegister hostname jsondata" -JsonData <수집 JSON>`
   - 엔드포인트는 cfg 의 **`apiaddrv2`**(= SK 인증 디스패처 URL, 예: `.../api/giipApiSk2`).
     `text` 는 "명령어 + 파라미터 이름" 이고 실제 값은 `jsondata` 에서 치환된다.
-  - giip #3559: 예전 코드는 cfg 에 없는 키(`apiaddr`)와 dispatcher 가 읽지 않는 쿼리 파라미터
+  - giip 3559: 예전 코드는 cfg 에 없는 키(`apiaddr`)와 dispatcher 가 읽지 않는 쿼리 파라미터
     (`cmd=`)를 써서 AK 기반 `giipApi` 로 갔다 → 위 표준 경로로 교체.
   - **성공 판정**: SP 응답의 `Proc_MSG` 가 `'200|*'` 이거나 `RstVal` 이 `200` 이어야 성공이다
     (7장의 "API 호출 실패 보고 원칙" 적용 — 응답을 확인하지 않고 성공 로그를 남기지 않는다).
@@ -315,7 +315,7 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 ## 🛠 2단계: 기능 및 문법 검증 (Functional Test)
 - [x] **PowerShell 오타**: `@@{` 와 같은 해시테이블 문법 오류가 없는가?
 - [x] **로컬 실행**: `.\giipAgent3.bat` 또는 `.\gitautosync.bat`을 실행하고 종료코드를 확인했는가?
-  - **종료코드 판정(giip #6163)**: `giipAgent3.ps1`(슈퍼바이저)의 종료코드는 **모든 Step 이 성공했을 때만 0** 이고,
+  - **종료코드 판정(giip 6163)**: `giipAgent3.ps1`(슈퍼바이저)의 종료코드는 **모든 Step 이 성공했을 때만 0** 이고,
     **Step 실패나 타임아웃이 하나라도 있으면 1** 이다(그 뒤의 Step 은 계속 실행된다).
     그래서 `Exit code: 0` 은 "무조건 기대"하는 값이 아니라 "0 이면 전 Step 성공 / 1 이면 로그에서
     어떤 Step 이 실패·타임아웃인지 확인" 으로 읽는다.
