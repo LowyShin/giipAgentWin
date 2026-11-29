@@ -81,7 +81,7 @@ giipagentdelay="60"         # 실행 간격 (초)
 apiaddrv2="https://.../api/giipApiSk2"   # API 주소 (SK 인증 디스패처 URL)
 ```
 > ⚠️ 설정 키 이름은 **`apiaddrv2`** 다. `apiaddr` 는 코드가 읽지 않는 키다
-> (예전에 자동탐색만 이 키를 잘못 쓰다가 API 호출이 조용히 실패했다 — giip #3559).
+> (예전에 자동탐색만 이 키를 잘못 쓰다가 API 호출이 조용히 실패했다 — giip 3559).
 > 설정 파일 자체는 저장소 **밖**(상위 폴더 또는 `%USERPROFILE%`)에 두어야 한다 — 아래
 > "레포 / 기밀 분리 구조" 참고.
 
@@ -232,7 +232,7 @@ $env:LOCALAPPDATA\GIIP\logs\
    ```powershell
    # 수동 실행(최근 7일)
    .\giipscripts\azure-cost-put-win.ps1 -Days 7
-   # 매일 09:30 예약 작업 등록 (KST, UTC 자정 이후 안전마진 확보 목적 — giip #1919)
+   # 매일 09:30 예약 작업 등록 (KST, UTC 자정 이후 안전마진 확보 목적 — giip 1919)
    .\giipscripts\azure-cost-put-win.ps1 -Register -AtTime "09:30"
    ```
 

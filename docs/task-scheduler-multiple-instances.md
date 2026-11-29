@@ -1,4 +1,4 @@
-# Task Scheduler "GIIP Agent Task (v3)" — MultipleInstances policy (giip #2338)
+# Task Scheduler "GIIP Agent Task (v3)" — MultipleInstances policy (giip 2338)
 
 ## Background
 
@@ -77,4 +77,4 @@ hang은 72시간 한도 내였으므로 Task Scheduler 자체의 타임아웃으
 ## 적용 여부
 
 **이 문서는 명령과 근거만 남긴다 — 실제 라이브 변경은 오케스트레이터가 최종
-확인 후 직접 실행한다 (giip #2338 작업 지시 사항).**
+확인 후 직접 실행한다 (giip 2338 작업 지시 사항).**
