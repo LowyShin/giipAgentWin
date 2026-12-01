@@ -18,6 +18,32 @@ try {
     exit 1
 }
 
+# giip #6993: CQE 실행 로그(KVS). 이 라이브러리가 없거나 로드가 실패해도
+# 큐 수집(본 동작)은 막지 않는다 - 아래 폴백 no-op 으로 대체한다
+# (giipAgent3.ps1 의 Write-GiipLog 폴백과 같은 방식).
+try {
+    . (Join-Path $LibDir "CqeExecLog.ps1")
+} catch {
+    Write-GiipLog "WARN" "[CqeGet] CqeExecLog.ps1 load failed (non-fatal): $($_.Exception.Message)"
+}
+if (-not (Get-Command Save-CqeExecLog -ErrorAction SilentlyContinue)) {
+    function Save-CqeExecLog {
+        param(
+            [System.Collections.IDictionary]$Config,
+            [string]$Event,
+            $Mslsn,
+            [string]$MsName = "",
+            $ExitCode = $null,
+            $DurationMs = $null,
+            $Success = $null,
+            [string]$ErrorSummary = ""
+        )
+        Write-GiipLog "WARN" "[CqeGet] Save-CqeExecLog unavailable - exec log skipped (event=$Event mslsn=$Mslsn)"
+        return $false
+    }
+    function Get-CqeExecLogMsName { param($QueueObj) return "" }
+}
+
 # Load Config
 try {
     $Config = Get-GiipConfig
@@ -72,6 +98,14 @@ try {
         Write-GiipLog "WARN" "[CqeGet] API Error: $($data.RstVal)"
         exit 0
     }
+
+    # giip #6993: 큐 항목을 "받았다"는 사실을 KVS 에 남긴다. 실행 시작·종료
+    # 이벤트와 같은 mslsn 으로 쌓이므로, "받기만 하고 실행되지 않은" mslsn 을
+    # DB 밖에서 바로 찾아낼 수 있다.
+    # queue.json 저장 전에 남기는 이유: 저장이 실패해 큐가 유실되어도
+    # 'received' 만 남고 'start' 가 없는 상태로 보여야 원인이 구분된다.
+    Save-CqeExecLog -Config $Config -Event "received" -Mslsn $data.mslsn `
+        -MsName (Get-CqeExecLogMsName -QueueObj $data) | Out-Null
 
     # giip #2546: 예전에는 여기서 -Encoding ASCII 로 저장했다("ASCII format for
     # absolute stability"). 그런데 **PowerShell 5.1 의 ConvertTo-Json 은 비ASCII
