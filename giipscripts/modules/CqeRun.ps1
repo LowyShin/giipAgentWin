@@ -41,6 +41,32 @@ try {
     exit 1
 }
 
+# giip #6993: CQE 실행 로그(KVS). 이 라이브러리가 없거나 로드가 실패해도
+# CQE 실행 자체는 막지 않는다 - 아래 폴백 no-op 으로 대체한다
+# (giipAgent3.ps1 의 Write-GiipLog 폴백과 같은 방식).
+try {
+    . (Join-Path $LibDir "CqeExecLog.ps1")
+} catch {
+    Write-GiipLog "WARN" "[CqeRun] CqeExecLog.ps1 load failed (non-fatal): $($_.Exception.Message)"
+}
+if (-not (Get-Command Save-CqeExecLog -ErrorAction SilentlyContinue)) {
+    function Save-CqeExecLog {
+        param(
+            [System.Collections.IDictionary]$Config,
+            [string]$Event,
+            $Mslsn,
+            [string]$MsName = "",
+            $ExitCode = $null,
+            $DurationMs = $null,
+            $Success = $null,
+            [string]$ErrorSummary = ""
+        )
+        Write-GiipLog "WARN" "[CqeRun] Save-CqeExecLog unavailable - exec log skipped (event=$Event mslsn=$Mslsn)"
+        return $false
+    }
+    function Get-CqeExecLogMsName { param($QueueObj) return "" }
+}
+
 # 큐가 없으면 조용히 끝낸다(대부분의 실행이 이 경로다).
 if (-not (Test-Path $QueueFile)) {
     Write-GiipLog "INFO" "[CqeRun] No queue file. Nothing to run."
@@ -106,6 +132,9 @@ $scriptType = ConvertTo-GiipScriptType -RawType $rawScriptType
 $msBody = [string]$queue.ms_body
 $mslsn = $queue.mslsn
 $mssn = $queue.mssn
+# giip #6993: 스크립트 이름. CQEQueueGet 응답에 아직 msName 이 없어서 기본값은
+# 빈 문자열이다(응답에 들어오면 그 값을 그대로 쓴다).
+$msName = Get-CqeExecLogMsName -QueueObj $queue
 
 if ([string]::IsNullOrWhiteSpace($msBody)) {
     Write-GiipLog "WARN" "[CqeRun] Empty ms_body (mslsn=$mslsn mssn=$mssn). Nothing to execute."
@@ -116,6 +145,10 @@ if ([string]::IsNullOrWhiteSpace($msBody)) {
         mslsn         = $mslsn
         mssn          = $mssn
     } | Out-Null
+    # giip #6993: 실행까지 못 간 실패도 'finish' 로 남긴다 - 'start' 없이
+    # 'finish' 만 있으면 "큐는 받았는데 실행 전에 막혔다"를 바로 알 수 있다.
+    Save-CqeExecLog -Config $Config -Event "finish" -Mslsn $mslsn -MsName $msName `
+        -ExitCode (-1) -DurationMs (0) -Success $false -ErrorSummary "empty ms_body" | Out-Null
     exit 0
 }
 
@@ -156,15 +189,25 @@ if (-not (Get-GiipScriptTypeInfo -Type $scriptType)) {
         mslsn         = $mslsn
         mssn          = $mssn
     } | Out-Null
+    # giip #6993: 실행 전에 막힌 실패도 'finish' 로 남긴다.
+    Save-CqeExecLog -Config $Config -Event "finish" -Mslsn $mslsn -MsName $msName `
+        -ExitCode (-1) -DurationMs (0) -Success $false `
+        -ErrorSummary "unsupported script_type: $rawScriptType" | Out-Null
     exit 1
 }
 
 Write-GiipLog "INFO" "[CqeRun] Executing CQE task mslsn=$mslsn mssn=$mssn script_type=$scriptType (raw='$rawScriptType') timeout=${timeoutSec}s"
 
 $startTime = Get-Date
+# giip #6993: 실행 시작 이벤트. 이 이벤트가 남았는데 'finish' 가 없으면
+# "시작만 하고 끝나지 않았다"(에이전트 종료/타임아웃)를 뜻한다.
+Save-CqeExecLog -Config $Config -Event "start" -Mslsn $mslsn -MsName $msName | Out-Null
 $execResult = Invoke-ScriptBlock -Type $scriptType -Body $msBody -TimeoutSec $timeoutSec
 $endTime = Get-Date
 $durationSec = [int][Math]::Round(($endTime - $startTime).TotalSeconds)
+# giip #6993: 밀리초 단위 소요 시간(실행 로그용). 기존 $durationSec(초)은
+# cqeresult 용이라 그대로 둔다.
+$durationMs = [int][Math]::Round(($endTime - $startTime).TotalMilliseconds)
 $startTimeStr = $startTime.ToString("yyyy-MM-dd HH:mm:ss")
 $endTimeStr = $endTime.ToString("yyyy-MM-dd HH:mm:ss")
 
@@ -179,6 +222,29 @@ if ($execResult.Success) {
 if ($outputSnippet.Trim()) {
     Write-GiipLog "INFO" "[CqeRun] Output: $outputSnippet"
 }
+
+# ---------------------------------------------------------------------------
+# 3b) giip #6993: 실행 종료 이벤트.
+#     오류 요약은 **분류 문자열만** 남긴다(스크립트 출력 전문은 넣지 않는다 —
+#     출력은 cqeresult 행이 담당한다). 분류는 lib/ScriptRunner.ps1 이 만든
+#     표시 문자열에서만 가져온다.
+#     ui 타입은 stdout/종료코드를 잡지 못하므로 'finish' 가 뜻하는 것은
+#     "프로세스 기동 성공/실패" 이다(기존 script_execution 로그와 동일 의미).
+# ---------------------------------------------------------------------------
+$execErrorSummary = ""
+if (-not $execResult.Success) {
+    $marker = "non-zero exit"
+    $rawExecOutput = "$($execResult.Output)"
+    if ($rawExecOutput.Trim() -match '^Timeout \(\d+s\)$') { $marker = "timeout" }
+    elseif ($rawExecOutput.Trim() -match '^Execution Error:') { $marker = "execution error" }
+    elseif ($rawExecOutput.Trim() -match '^Failed to write temp script:') { $marker = "temp script write failed" }
+    elseif ($rawExecOutput.Trim() -match '^Unsupported script_type:') { $marker = "unsupported script type" }
+    $execErrorSummary = "$marker (exit=$($execResult.ExitCode), mode=$($execResult.Mode))"
+}
+
+Save-CqeExecLog -Config $Config -Event "finish" -Mslsn $mslsn -MsName $msName `
+    -ExitCode ([int]$execResult.ExitCode) -DurationMs $durationMs `
+    -Success ([bool]$execResult.Success) -ErrorSummary $execErrorSummary | Out-Null
 
 # ---------------------------------------------------------------------------
 # 4) 실행 이력 기록 (Linux save_execution_log "script_execution" 과 동등)
@@ -228,7 +294,8 @@ if ($outputTailKb -gt 0) {
                  elseif ($execResult.ExitCode -eq -1) { "failed" }
                  else { "failed" }
 
-    Save-CqeResult -Config $Config `
+    # giip #6993: 반환값을 받아 'output_registered' 이벤트 성공/실패를 판정한다.
+    $cqeResultSaved = Save-CqeResult -Config $Config `
         -Mslsn $mslsn -Mssn $mssn `
         -ScriptName "" `
         -Status $cqeStatus `
@@ -236,9 +303,20 @@ if ($outputTailKb -gt 0) {
         -StdOut (Get-GiipTail -Text $stdoutRaw -TailKb $outputTailKb) `
         -StdErr (Get-GiipTail -Text $stderrRaw -TailKb $outputTailKb) `
         -StartTime $startTimeStr -EndTime $endTimeStr `
-        -DurationSeconds $durationSec | Out-Null
+        -DurationSeconds $durationSec
+
+    # 출력 등록 완료 이벤트 — cqeresult 행이 실제로 올라갔는지까지 남긴다.
+    Save-CqeExecLog -Config $Config -Event "output_registered" -Mslsn $mslsn -MsName $msName `
+        -ExitCode ([int]$execResult.ExitCode) -DurationMs $durationMs `
+        -Success ([bool]$cqeResultSaved) `
+        -ErrorSummary $(if ([bool]$cqeResultSaved) { "" } else { "cqeresult KVS put failed" }) | Out-Null
 } else {
     Write-GiipLog "INFO" "[CqeRun] cqeoutputtailkb=0 - skipping cqeresult output upload (mslsn=$mslsn)."
+    # giip #6993: 출력을 올리지 않은 경우도 "출력 등록 단계에 이르지 못함"으로
+    # 남긴다 - 등록 단계가 조용히 사라지면 무엇이 먼저 실패했는지 구분된다.
+    Save-CqeExecLog -Config $Config -Event "output_registered" -Mslsn $mslsn -MsName $msName `
+        -ExitCode ([int]$execResult.ExitCode) -DurationMs $durationMs `
+        -Success $false -ErrorSummary "cqeoutputtailkb=0 - cqeresult output skipped" | Out-Null
 }
 
 if ($execResult.Success) { exit 0 } else { exit 1 }

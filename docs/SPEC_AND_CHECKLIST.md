@@ -160,6 +160,64 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 - **실행기 라이브러리**: `lib/ScriptRunner.ps1` (`Invoke-ScriptBlock`), 실행 이력: `lib/ExecutionLog.ps1` (`Save-ExecutionLog`)
   - 실행 이력은 KVS `kFactor='giipagent'` 에 `{"event_type":"script_execution","details":{"script_type","exit_code","execution_time_seconds","mslsn","mssn","mode","success","output"}}` 형태로 남는다(Linux 에이전트 `lib/kvs.sh` `save_execution_log()` 와 동일 의미론).
   - giipv3 `cqelsvrRunList` 화면의 **[KVS]** 버튼이 `/{locale}/kvslist?kKey=<lssn>&kFactor=giipagent&mslsn=<mslsn>` 로 이동하므로, 이 형식이어야 화면에서 실행 결과가 보인다(giip-967).
+- **CQE 실행 이벤트 로그 (`kFactor='cqe_exec_log'`) — giip 6993**
+  - **왜**: DB 에는 "에이전트가 큐 항목을 가져갔다"(tMgmtQue)만 남고 그 뒤 실행 시작·종료·성패가
+    남지 않는다. 그래서 "CQE 를 실행했는데 왜 결과가 안 보이는가"를 DB 밖에서 확인할 방법이 없었다
+    (실측: 실행 확인이 1분~12분 들쭉날쭉, '미실행' 으로 보이다 나중에 회수되는 사례 반복).
+    이 로그를 남기면 mslsn 단위로 "받기 → 시작 → 종료 → 출력등록" 이 KVS 에 쌓인다.
+  - **기록 경로**: `lib/CqeExecLog.ps1` (`Save-CqeExecLog`) → `lib/Kvs.ps1` `Invoke-GiipKvsPut`
+    → API `KVSPut kType kKey kFactor kValue` → SP `pApiKVSPutbySk`.
+    호출부: `giipscripts/modules/CqeGet.ps1`(수신), `giipscripts/modules/CqeRun.ps1`(시작·종료·출력등록).
+  - **KVS 행 형태**: `kType='lssn'` / `kKey=<lssn>` / `kFactor='cqe_exec_log'`.
+    같은 데이터 영역의 기존 factor `cqeresult`(`lib/ExecutionLog.ps1` `Save-CqeResult`)와 동일한
+    형태이고, factor 명명도 기존 규칙(소문자 snake_case — `performance_metrics`·`db_perf_diag`·
+    `host_connection_check` 등)을 따른다.
+    > `kKey` 에 mslsn 을 합성(`<lssn>_<mslsn>`)하지 **않는** 이유: `pApiKVSPutbySk` 의
+    > `kType='lssn'` 분기는 `LSsn = @kKey` 로 서버를 검증하는데, `kKey` 가 숫자가 아니면 int
+    > 변환 오류로 **쓰기 전체가 실패**한다. 그래서 mslsn 은 값 안(`mslsn` 필드)에 넣는다 —
+    > 기존 `cqeresult`/`giipagent` 와 동일한 관례다.
+  - **이벤트(`event`)**
+
+    | 이벤트 | 기록 지점 | 의미 |
+    |---|---|---|
+    | `received` | `CqeGet.ps1` (큐를 받은 직후, `queue.json` 저장 전) | 큐 항목을 배급받음 |
+    | `start` | `CqeRun.ps1` (스크립트 실행 직전) | 실행 시작 |
+    | `finish` | `CqeRun.ps1` (스크립트 실행 직후) | 실행 종료(성공/실패·exit code·소요 시간) |
+    | `output_registered` | `CqeRun.ps1` (`cqeresult` 저장 뒤) | 출력 등록 완료 |
+
+    - `received` 만 있고 `start` 가 없으면 = 큐를 받았으나 실행 단계로 못 간 경우.
+    - `start` 만 있고 `finish` 가 없으면 = 실행 도중 에이전트/워커가 죽거나 타임아웃된 경우.
+    - `finish` 에 `success=false` 면 `error` 요약에 실패 분류(`timeout`·`execution error`·
+      `non-zero exit` 등)가 있다. `empty ms_body`·`unsupported script_type` 처럼 실행 전에
+      막힌 경우도 `start` 없이 `finish`(success=false)만 남는다.
+    - `ui` 계열(`ps1ui`/`cmdui`)은 stdout/종료코드를 잡지 못하므로 `finish` 가 뜻하는 것은
+      "프로세스 기동 성공/실패" 다(기존 `script_execution` 로그와 동일 의미).
+  - **값(`kValue`) 형식** — JSON 객체, 최소 항목만 담는다.
+
+    | 필드 | 설명 |
+    |---|---|
+    | `mslsn` | CQE 스케줄 항목 번호(실행 단위) |
+    | `lssn` | 서버 번호 |
+    | `msName` | 스크립트 이름. **현재 `CQEQueueGet` 응답에 없어서 빈 문자열**이다 — SP 가 `RstVal`/`ms_body`/`mslsn`/`script_type`/`mssn` 만 돌려준다. 응답에 들어오면 그 값을 그대로 쓴다 |
+    | `event` | 위 표의 이벤트 이름 |
+    | `ts` | 기록 시각(UTC, ISO-8601 `2026-12-01T04:51:43Z`) |
+    | `exitCode` | 종료 코드(해당 없으면 `null`) |
+    | `durationMs` | 소요 밀리초(해당 없으면 `null`) |
+    | `success` | `finish`/`output_registered` 에만 있음(성공/실패) |
+    | `error` | **있을 때만** — 실패 분류 요약(최대 200자) |
+
+  - **넣지 않는 것**: 스크립트 본문(`ms_body`), 출력 전문(출력은 `kFactor='cqeresult'` 가 담당),
+    `SK`·`AK` 등 비밀값. 오류는 분류 문자열만 남긴다.
+  - **실패 격리**: KVS 쓰기가 실패해도 CQE 실행은 막지 않는다. `Save-CqeExecLog` 가 전 구간
+    try/catch 하고 실패 시 로컬 로그(`<레포상위>\giipLogs\giipAgentWin_<yyyyMMdd>.log`)에만
+    `[CqeExecLog] Failed to save ... (non-fatal)` 로 남긴다. CqeGet/CqeRun 은 라이브러리 로드
+    실패/부재 시 no-op 폴백으로 대체한다.
+  - **조회 방법**
+    - 화면: `/{locale}/kvslist?kKey=<lssn>&kFactor=cqe_exec_log` (mslsn 으로 좁히려면 `&mslsn=<mslsn>`
+      추가 — 화면이 `mslsn` 필드로 클라이언트 필터링한다).
+    - API(SK 인증): `KVSGet kType kKey kFactor` → `kType=lssn`, `kKey=<lssn>`, `kFactor=cqe_exec_log`.
+  - **검증**: `tests/Test-CqeExecLog.ps1` (46개 단언) — 수신/시작/종료/출력등록 순서, 성공·실패
+    값, KVS 실패 격리, 값 스키마·오류 길이 제한·비밀값 미포함, 로그 라이브러리 부재 시 폴백.
 - **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip 2561
   | 필드 | 의미 | 주의 |
   |---|---|---|
