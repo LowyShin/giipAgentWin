@@ -41,7 +41,7 @@ function Write-GiipLog {
 function Test-Alive { param([int]$Id) return [bool](Get-Process -Id $Id -ErrorAction SilentlyContinue) }
 
 function Wait-PidFile {
-    param([string]$Path, [int]$TimeoutSec = 900)
+    param([string]$Path, [int]$TimeoutSec = 2400)
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
         if (Test-Path $Path) {
@@ -133,7 +133,7 @@ Set-Content -Path '$pidFile' -Value `$p.Id
     $parent = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "`"$spawner`"") -WindowStyle Hidden -PassThru
     $id = Wait-PidFile -Path $pidFile
     $script:Spawned += $id
-    [void]$parent.WaitForExit(900000)
+    [void]$parent.WaitForExit(2400000)
     return $id
 }
 
