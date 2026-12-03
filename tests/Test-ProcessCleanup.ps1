@@ -2,7 +2,7 @@
 #
 # Covers lib/ProcessCleanup.ps1 and the process tree kill in lib/ProcessLock.ps1:
 #   A) selection logic with synthetic process lists (no processes started)
-#   B) query timeout / memory logging
+#   B) failing/timed out WMI query skips cleanup; memory logging
 #   C) real processes: an orphan worker of this "install" is killed, an orphan
 #      worker of ANOTHER install and a young worker with a live parent survive
 #   D) real processes: stale lock reclaim kills the child of the lock owner too;
@@ -94,10 +94,13 @@ Assert-True "A) selected exactly 200,401,402,501 (got $ids)" ($ids -eq "200,401,
 Assert-True "A) reason of 200 is Stale" (($picked | Where-Object { $_.ProcessId -eq 200 }).Reason -eq "Stale")
 Assert-True "A) reason of 402 is OrphanWorker" (($picked | Where-Object { $_.ProcessId -eq 402 }).Reason -eq "OrphanWorker")
 
-# --- B) query timeout / memory log ----------------------------------------------
-Write-Host "B) query timeout and memory log"
-$slow = Invoke-GiipQueryWithTimeout -Script "Start-Sleep -Seconds 30" -TimeoutSec 2
-Assert-True "B) slow query reports timeout instead of blocking" ((-not $slow.Ok) -and ($slow.Error -like "*timed out*"))
+# --- B) query failure / memory log ----------------------------------------------
+Write-Host "B) query failure and memory log"
+$script:Log.Clear()
+$threw = $false
+try { Invoke-GiipAgentProcessCleanup -ScriptDir $dir -Query { throw "simulated WMI timeout" } } catch { $threw = $true }
+Assert-True "B) failing WMI query: cleanup returns without throwing" (-not $threw)
+Assert-True "B) failing WMI query: skip is logged" (@($script:Log | Where-Object { $_ -like "*simulated WMI timeout*cleanup skipped*" }).Count -eq 1)
 $script:Log.Clear()
 Write-GiipStartupMemoryStatus -Config @{ memwarn_commit_mb = "999999999" } -TopCount 3 -QueryTimeoutSec 300
 Assert-True "B) low-memory WARN with free commit/RAM" (@($script:Log | Where-Object { $_ -like "[[]WARN] [[]Memory] freeCommit=*" }).Count -eq 1)

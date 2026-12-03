@@ -20,32 +20,27 @@
 #           (lib/ProcessLock.ps1).
 # ============================================================================
 
-# Runs a script text in a separate runspace and gives up after TimeoutSec.
-# (WMI can block for minutes on a machine that is out of memory.)
-function Invoke-GiipQueryWithTimeout {
+# Queries a WMI class with a CIM operation timeout. A slow or failing WMI
+# service comes back as Ok=$false so the caller can skip and carry on.
+# Deliberately runs in the CURRENT runspace: on a starved machine opening a new
+# runspace can take as long as starting PowerShell itself (measured: a bare
+# "1+1" did not finish within 600s), which would make cleanup always skip.
+# -Query is only for tests.
+function Invoke-GiipWmiQuery {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$Script,
-        [int]$TimeoutSec = 30
-    )
-    $shell = $null
-    $abandoned = $false
-    try {
-        $shell = [powershell]::Create()
-        [void]$shell.AddScript($Script)
-        $async = $shell.BeginInvoke()
-        if (-not $async.AsyncWaitHandle.WaitOne($TimeoutSec * 1000)) {
-            # Do not Stop()/Dispose() synchronously - that can block as well.
-            $abandoned = $true
-            try { [void]$shell.BeginStop($null, $null) } catch {}
-            return [pscustomobject]@{ Ok = $false; Items = @(); Error = "query timed out after ${TimeoutSec}s" }
+        [Parameter(Mandatory)][string]$ClassName,
+        [int]$TimeoutSec = 30,
+        [scriptblock]$Query = {
+            param($Class, $Timeout)
+            Get-CimInstance -ClassName $Class -OperationTimeoutSec $Timeout -ErrorAction Stop
         }
-        $items = @($shell.EndInvoke($async))
+    )
+    try {
+        $items = @(& $Query $ClassName $TimeoutSec)
         return [pscustomobject]@{ Ok = $true; Items = $items; Error = "" }
     } catch {
         return [pscustomobject]@{ Ok = $false; Items = @(); Error = "$($_.Exception.Message)" }
-    } finally {
-        if ($shell -and -not $abandoned) { try { $shell.Dispose() } catch {} }
     }
 }
 
@@ -158,17 +153,20 @@ function Invoke-GiipAgentProcessCleanup {
     param(
         [Parameter(Mandatory)][string]$ScriptDir,
         [int]$AgeThresholdMinutes = 30,
-        [int]$QueryTimeoutSec = 30
+        [int]$QueryTimeoutSec = 30,
+        [scriptblock]$Query = $null
     )
-    $query = Invoke-GiipQueryWithTimeout -TimeoutSec $QueryTimeoutSec -Script (
-        "Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate " +
-        "-OperationTimeoutSec $QueryTimeoutSec -ErrorAction Stop")
-    if (-not $query.Ok -or $query.Items.Count -eq 0) {
-        Write-GiipLog "WARN" "[Cleanup] Process query unavailable ($($query.Error)) - leftover process cleanup skipped."
+    $wmiArgs = @{ ClassName = "Win32_Process"; TimeoutSec = $QueryTimeoutSec }
+    if ($Query) { $wmiArgs.Query = $Query }
+    # NOTE: PowerShell variables are case-insensitive - do not name this $query
+    # (that is the [scriptblock]$Query parameter).
+    $result = Invoke-GiipWmiQuery @wmiArgs
+    if (-not $result.Ok -or $result.Items.Count -eq 0) {
+        Write-GiipLog "WARN" "[Cleanup] Process query unavailable ($($result.Error)) - leftover process cleanup skipped."
         return
     }
 
-    $targets = @(Select-GiipLeftoverProcess -Processes $query.Items -ScriptDir $ScriptDir -SelfPid $PID -AgeThresholdMinutes $AgeThresholdMinutes)
+    $targets = @(Select-GiipLeftoverProcess -Processes $result.Items -ScriptDir $ScriptDir -SelfPid $PID -AgeThresholdMinutes $AgeThresholdMinutes)
     if ($targets.Count -eq 0) {
         Write-GiipLog "INFO" "[Cleanup] No leftover agent processes for $ScriptDir."
         return
@@ -215,8 +213,7 @@ function Write-GiipStartupMemoryStatus {
         if ($Config['memwarn_ram_mb'] -and [int]::TryParse("$($Config['memwarn_ram_mb'])".Trim(), [ref]$parsed) -and $parsed -gt 0) { $MinFreeRamMB = $parsed }
     }
 
-    $query = Invoke-GiipQueryWithTimeout -TimeoutSec $QueryTimeoutSec -Script (
-        "Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec $QueryTimeoutSec -ErrorAction Stop")
+    $query = Invoke-GiipWmiQuery -ClassName "Win32_OperatingSystem" -TimeoutSec $QueryTimeoutSec
     $low = $true
     if ($query.Ok -and $query.Items.Count -gt 0) {
         $os = $query.Items[0]

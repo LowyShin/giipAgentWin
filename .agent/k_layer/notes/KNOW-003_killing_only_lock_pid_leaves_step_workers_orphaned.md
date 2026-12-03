@@ -15,4 +15,7 @@
 - **관측(작업 지시에 담긴 실측)**: 2026-12-03 02:01 Lowy-DP01 에서 가상 메모리 고갈(System 이벤트 Resource-Exhaustion-Detector 2004) 뒤
   거의 모든 step 이 `Worker timeout` 이었다. 등록된 태스크의 `ExecutionTimeLimit` 은 PT72H 였다. 메모리 고갈의 원인 프로세스
   (python.exe 2개)와 에이전트의 관계는 확인되지 않았다.
+- **주장 4 (runspace 타임아웃은 쓰지 않는다)**: 2026-12-03 Lowy-DP01 실측에서 PowerShell 프로세스 시작~첫 줄이 723초였고, 같은 프로세스에서
+  `[powershell]::Create()` 새 runspace 의 `1+1` 이 600초 안에 끝나지 않았다(`Get-Process` 는 0.0초). 조회 타임아웃을 새 runspace 로
+  구현하면 정작 필요한 호스트에서 항상 "건너뜀"이 되므로 현재 runspace 에서 `Get-CimInstance -OperationTimeoutSec` 를 쓴다. 지연 원인은 미상.
 - **대응**: `lib/ProcessCleanup.ps1`, `lib/ProcessLock.ps1:Stop-GiipProcessTree`, 사양 `docs/SPEC_AND_CHECKLIST.md` §1.3.1.

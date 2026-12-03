@@ -112,7 +112,8 @@ try {
     $deadHelper = Start-Process -FilePath "powershell.exe" `
         -ArgumentList @("-NoProfile", "-NonInteractive", "-Command", "exit 0") `
         -WindowStyle Hidden -PassThru
-    $deadHelper.WaitForExit(5000) | Out-Null
+    # Starting PowerShell can take minutes on a starved host.
+    $deadHelper.WaitForExit(2400000) | Out-Null
     Start-Sleep -Milliseconds 300
     $deadPayload = [ordered]@{
         Pid          = $deadHelper.Id
