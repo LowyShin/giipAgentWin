@@ -35,7 +35,8 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
 ### 1.3 슈퍼바이저의 책임 (`giipAgent3.ps1`)
 | 책임 | 구현 | 비고 |
 |---|---|---|
-| 락(중복 실행 방지) | `lib/ProcessLock.ps1` 의 `Enter-GiipAgentLock` / `Exit-GiipAgentLock` | 락 파일 `giipAgent3.lock`, stale 기준 30분. 종료 시 `finally` 에서 항상 해제 |
+| 락(중복 실행 방지) | `lib/ProcessLock.ps1` 의 `Enter-GiipAgentLock` / `Exit-GiipAgentLock` | 락 파일 `giipAgent3.lock`, stale 기준 30분. stale 회수 시 **프로세스 트리 전체** 종료(§1.3.1). 종료 시 `finally` 에서 항상 해제 |
+| 기동 시 정리·메모리 기록 | `lib/ProcessCleanup.ps1` | 락 획득 직후 1회(§1.3.1) |
 | 실행 이력(RunStart/RunEnd) | `lib/SchedulerAgentRun.ps1` 의 `Invoke-SchedulerAgentRunStart` / `Invoke-SchedulerAgentRunEnd` | RunStart 가 실패/스킵됐으면 RunEnd 는 호출하지 않는다(짝이 안 맞는 호출 방지) |
 | 워커 기동·감시·강제 종료 | `giipAgent3.ps1` 의 `Invoke-GiipStepWorker` | 워커 기동 → 제한 시간 대기 → 필요 시 프로세스 트리 강제 종료 |
 | Step 순서·타임아웃 결정 | `giipAgent3.ps1` 의 `$steps` 목록 + `steptimeout_*` 설정 | 아래 1.5 |
@@ -47,6 +48,24 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   수집 작업은 전부 워커(= Step 모듈) 안에서 일어난다.
 - 라이브러리 로드 순서(필수): `lib/Common.ps1` → `lib/KVS.ps1`(또는 `Kvs.ps1`) → `lib/ProcessLock.ps1` →
   `lib/SchedulerAgentRegister.ps1` → `lib/SchedulerAgentRun.ps1`.
+  (`lib/ProcessCleanup.ps1` 은 락 획득 후에 로드하며, 로드·실행 실패는 WARN 만 남기고 본 실행을 계속한다)
+
+#### 1.3.1 stale 락 회수와 기동 시 정리 (2026-12-03)
+- **stale 락 회수**: 락 소유 프로세스가 30분 이상이면 `taskkill /T /F` 로 **자손(step 워커, conhost, CQE 하위 프로세스)까지** 종료한다
+  (`Stop-GiipProcessTree`). 이전에는 락 PID 하나만 `Stop-Process` 해 자식이 고아로 남을 수 있었다.
+- **PID 재사용 보호**: 락 PID 의 프로세스 시작 시각이 락 기록 시각보다 2분 넘게 늦으면 PID 만 재사용한 다른 프로세스로 보고
+  **종료하지 않고** 락만 덮어쓴다(`AcquiredReusedPid`).
+- **기동 시 남은 프로세스 정리** (`Invoke-GiipAgentProcessCleanup`, 락 획득 후):
+  - 후보: 이름이 `powershell`/`pwsh`/`conhost` 이고 명령줄이 `-File <자기 ScriptDir>\{giipAgent3-launcher.ps1|giipAgent3.ps1|giipAgentWorker.ps1}` 인 것만.
+    다른 설치 폴더·다른 프로그램·`-Command` 안의 인용은 대상이 아니다. 자기 자신과 조상 프로세스는 제외한다.
+  - 종료 조건: ① 경과 30분 이상(`Stale`) ② 부모 프로세스가 없는 워커(`OrphanWorker`; conhost 래퍼를 거슬러 올라가 판정).
+  - 트리째 종료하고 `[Cleanup] ... PID=.. reason=.. age=..min` WARN 로그를 남긴다.
+  - WMI(`Win32_Process`) 조회가 30초 안에 끝나지 않거나 실패하면 **정리를 건너뛰고 진행**한다.
+  - 한계: 워커가 이미 사라진 뒤 남은 CQE 하위 프로세스는 명령줄에 설치 폴더가 없으면 잡지 못한다.
+- **기동 시 메모리 기록** (`Write-GiipStartupMemoryStatus`): 여유 커밋/커밋 한도/여유 RAM 을 `[Memory]` 로그로 남긴다.
+  여유 커밋 < 2048MB(`memwarn_commit_mb`) 또는 여유 RAM < 512MB(`memwarn_ram_mb`)이면 WARN 과 함께 private bytes 상위 5개
+  프로세스(이름, PID, 바이트)를 기록한다. **읽기 전용**이며 다른 프로세스를 종료하거나 OS 메모리를 비우지 않는다.
+- **검증**: `tests/Test-ProcessCleanup.ps1`, `tests/Test-ProcessLock.ps1`.
 
 ### 1.4 워커 호스트 (`giipAgentWorker.ps1`)
 - **인자**: `-StepName`(로그용 Step 이름), `-ModuleScript`(실행할 모듈 경로), `-ResultFile`(선택).
@@ -93,6 +112,9 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   `cqetimeoutsec` 는 `CqeRun` 이 **CQE 스크립트 1건**을 실행하는 시간 제한으로도 쓰이므로(§2),
   워커 전체 시간 제한(기본 720)과는 구분해야 한다. `steptimeout_cqerun` 을 주면 이 계산값을 대체한다.
 - 값이 양의 정수가 아니면 WARN 로그를 남기고 **기본값을 유지**한다.
+- **알려진 불일치(2026-12-03 계산)**: 위 기본 타임아웃의 합은 **2190초(36.5분)** 로, `TaskSchdReg.ps1` 의 `ExecutionTimeLimit` 30분(1800초)과
+  stale 락 기준 30분보다 길다. 모든 Step 이 한도 가까이 걸리는 실행은 30분에서 잘린다. `ExecutionTimeLimit` 값이 다른 기존 태스크를
+  자동 재등록하는 조건은 이 불일치가 풀리기 전까지 코드에 넣지 않는다(오너 판단 필요).
 
 ### 1.6 실패 처리
 - **타임아웃**(워커가 제한 시간 안에 끝나지 않음):

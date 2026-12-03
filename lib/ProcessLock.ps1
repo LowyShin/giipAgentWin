@@ -26,6 +26,33 @@
 #   }
 # ============================================================================
 
+function Stop-GiipProcessTree {
+    # Kills a process AND its descendants (step workers, conhost wrappers, CQE
+    # child processes). Stop-Process alone leaves those behind as orphans.
+    # Throws if the root process is still alive afterwards.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][int]$ProcessId)
+
+    $eap = $ErrorActionPreference
+    try {
+        # taskkill writes to stderr for already-exited children; under
+        # "Stop" that would surface as NativeCommandError.
+        $ErrorActionPreference = 'Continue'
+        & taskkill.exe /PID $ProcessId /T /F 2>$null | Out-Null
+    } catch {
+        # fall through to the Stop-Process fallback below
+    } finally {
+        $ErrorActionPreference = $eap
+    }
+
+    $root = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $root) { return }
+    try { if ($root.WaitForExit(5000)) { return } } catch {}
+    if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+        Stop-Process -Id $ProcessId -Force -ErrorAction Stop
+    }
+}
+
 function Enter-GiipAgentLock {
     [CmdletBinding()]
     param(
@@ -74,15 +101,29 @@ function Enter-GiipAgentLock {
                     $result.Detail = "Lock PID $existingPid had an unparsable StartTimeUtc ('$($existing.StartTimeUtc)'); overwriting."
                 } else {
                     $elapsedMinutes = ((Get-Date).ToUniversalTime() - $startTimeUtc).TotalMinutes
-                    if ($elapsedMinutes -ge $StaleThresholdMinutes) {
+
+                    # PID reuse guard: the real lock owner started BEFORE it
+                    # wrote the lock. A process that started later only reuses
+                    # the number and must not be killed (let alone its tree).
+                    $reusedPid = $false
+                    try {
+                        $reusedPid = ($existingProcess.StartTime.ToUniversalTime() -gt $startTimeUtc.ToUniversalTime().AddMinutes(2))
+                    } catch {
+                        $reusedPid = $false
+                    }
+
+                    if ($reusedPid) {
+                        $result.Status = "AcquiredReusedPid"
+                        $result.Detail = "Lock PID $existingPid now belongs to a process started after the lock was written; not killing it, overwriting stale lock."
+                    } elseif ($elapsedMinutes -ge $StaleThresholdMinutes) {
                         try {
-                            Stop-Process -Id $existingPid -Force -ErrorAction Stop
+                            Stop-GiipProcessTree -ProcessId $existingPid
                             $result.Status = "AcquiredKilledStale"
-                            $result.Detail = "Previous instance (PID $existingPid) had been running for $([math]::Round($elapsedMinutes,1)) min (>= $StaleThresholdMinutes min threshold); force-killed and lock reclaimed."
+                            $result.Detail = "Previous instance (PID $existingPid) had been running for $([math]::Round($elapsedMinutes,1)) min (>= $StaleThresholdMinutes min threshold); process tree force-killed and lock reclaimed."
                         } catch {
                             $result.ShouldProceed = $false
                             $result.Status = "KillFailed"
-                            $result.Detail = "Previous instance (PID $existingPid) exceeded the $StaleThresholdMinutes min threshold ($([math]::Round($elapsedMinutes,1)) min) but Stop-Process failed: $_"
+                            $result.Detail = "Previous instance (PID $existingPid) exceeded the $StaleThresholdMinutes min threshold ($([math]::Round($elapsedMinutes,1)) min) but killing its process tree failed: $_"
                             return [pscustomobject]$result
                         }
                     } else {

@@ -7,3 +7,4 @@
 |---|---|---|
 | KNOW-001 | API 호출 실패가 로그에는 "성공"으로 남는 패턴 (Invoke-GiipApiV2/Invoke-GiipKvsPut) | [KNOW-001_api_failure_silent_success_log.md](KNOW-001_api_failure_silent_success_log.md) |
 | KNOW-002 | Auto-Discovery 태스크가 한 번도 성공하지 못한 원인 (설정 파일 탐색 위치 + API 호출 경로) — giip 3559 | [KNOW-002_auto_discover_task_never_succeeded_config_path_and_api_path_were_wrong.md](KNOW-002_auto_discover_task_never_succeeded_config_path_and_api_path_were_wrong.md) |
+| KNOW-003 | 락 PID 하나만 종료하면 step 워커가 고아로 남는다, step 타임아웃 합은 30분 한도보다 길다 | [KNOW-003_killing_only_lock_pid_leaves_step_workers_orphaned.md](KNOW-003_killing_only_lock_pid_leaves_step_workers_orphaned.md) |

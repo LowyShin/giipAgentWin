@@ -90,12 +90,14 @@ try {
 
     $stalePayload = [ordered]@{
         Pid          = $script:HelperProcess.Id
-        StartTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(-31).ToString("o")
+        # The lock is written after its owner started (otherwise it is treated
+        # as a reused PID), so "stale" is produced with a 0 min threshold.
+        StartTimeUtc = (Get-Date).ToUniversalTime().ToString("o")
         Host         = $env:COMPUTERNAME
     }
     ($stalePayload | ConvertTo-Json -Compress) | Set-Content -Path $LockPath -Encoding UTF8 -Force
 
-    $r3 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+    $r3 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 0
     Assert-True "3) stale live lock: ShouldProceed" $r3.ShouldProceed
     Assert-Eq   "3) stale live lock: Status" "AcquiredKilledStale" $r3.Status
     Start-Sleep -Milliseconds 500

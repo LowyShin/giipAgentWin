@@ -65,6 +65,14 @@ branch = "real"
 # steptimeout_dbmonitor = "600"
 
 # ===================================================================
+# 기동 시 메모리 경고 임계값 (lib\ProcessCleanup.ps1)
+# ===================================================================
+# 여유 커밋(MB) 또는 여유 RAM(MB)이 아래 값 미만이면 WARN 과 함께 메모리 상위
+# 점유 프로세스 5개를 로그에 남긴다(기록만 하며 어떤 프로세스도 종료하지 않는다).
+# memwarn_commit_mb = "2048"
+# memwarn_ram_mb = "512"
+
+# ===================================================================
 # Azure Cost Collector (azure-cost-put-win.ps1)
 # ===================================================================
 # Used for UNATTENDED / scheduled cost collection via a service principal.
