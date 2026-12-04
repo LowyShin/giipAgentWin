@@ -271,6 +271,64 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   - **검증**: `tests/Test-CqePollHeartbeat.ps1` (49개 단언) — 큐가 비었어도 기록, 배급 시
     `queued`, API 실패 시 `error`, 미실행 건수/최대 대기 시간 값, 실행 후 대기 항목 제거,
     실행 전 막힘 시 미실행 누적 증가, KVS 실패 격리, 라이브러리 부재 시 폴백, 값 스키마·비밀값 미포함.
+- **호스트 로컬 워치독 (`giipWatchdog.ps1`) — giip 7235**
+  - **왜**: "에이전트·담당 세션이 무응답이면 닿을 수 있는 제어 경로가 없다"가 이 워치독의
+    목적이다. **에이전트와 별개 프로세스**로 돌아서, 담당 세션이 무응답이어도 스스로
+    판단해 kill·재기동한다.
+  - **구성**
+    | 항목 | 값 |
+    |---|---|
+    | 본체 | `giipWatchdog.ps1` (루트) |
+    | 판정·조치 로직 | `lib/Watchdog.ps1` (테스트 가능하도록 분리) |
+    | 등록 | `TaskSchdRegWatchdog.ps1` — Task Scheduler 작업 `GIIP Agent Watchdog (v1)`, 5분 주기 |
+    | 실행 패턴 | `conhost.exe --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File giipWatchdog.ps1` |
+    | 기존 파일 | `TaskSchdReg.ps1` / `giipAgent3-launcher.ps1` 는 **수정하지 않는다** |
+  - **판정 (`Get-WatchdogDecision` — 순수 함수)**
+    | 순서 | 조건 | 조치 |
+    |---|---|---|
+    | 1 | 재기동 지시 채널에 새 지시가 있음 | `restart_requested` (최우선) |
+    | 2 | 하트비트를 알 수 없음(기록 파일 없음) | 없음 — 재기동 루프 방지 |
+    | 3 | 하트비트 경과 ≤ 임계값 | 없음 (`alive`) |
+    | 4 | 하트비트 경과 > 임계값 | `kill_restart` (`heartbeat_stale`) |
+    - 임계값: `giipAgent.cfg` 의 `watchdogstalesec`, 기본 **1800초(30분)**.
+      한 회차의 최악 소요 시간(각 Step 타임아웃 합)이 약 36분이라 그보다 짧으면
+      "살아 있지만 느린" 회차를 오판해 kill·재기동한다.
+    - **에이전트 프로세스 부재만으로는 조치하지 않는다.** 에이전트는 5분 주기
+      스케줄러 태스크라 "실행 중이 아닌 구간"이 정상이다. 프로세스 확인은 멈춤이
+      확인됐을 때 **kill 대상**을 정하는 데 쓴다.
+  - **조치 절차**: kill(`taskkill.exe /PID <pid> /T /F`) → 2초 대기 →
+    재기동(`Start-ScheduledTask "GIIP Agent Task (v3)"` 우선, 실패하면 등록된 작업과
+    **같은 conhost --headless 패턴**으로 `giipAgent3-launcher.ps1` 직접 기동) →
+    KVS 기록. 워치독 자신은 kill 대상에서 제외한다.
+  - **기록 (`kFactor='cqe_watchdog'`)** — `kType='lssn'` / `kKey=<lssn>`
+    | 필드 | 의미 |
+    |---|---|
+    | `ts` | 조치 시각(UTC ISO-8601) |
+    | `action` | `kill_restart` / `restart_requested` |
+    | `reason` | `heartbeat_stale` / `restart_request` |
+    | `detail` | 판정 근거 문자열 |
+    | `lastPollAt` / `ageSec` | 마지막 폴링 시각 / 그로부터의 경과 시간(초) |
+    | `killedPids` | kill 한 PID 목록 |
+    | `restartMethod` | `scheduled_task` / `direct_launch` |
+    | `success` | 조치 성공 여부 |
+    | `error` | 실패 사유(있을 때만) |
+    - **조치했을 때만** 기록한다(매 회차 기록하면 tKVS 가 불필요하게 늘어난다).
+      워치독 자신의 생존은 호스트 로컬 로그로 확인한다.
+  - **재기동 지시 채널 (`kFactor='cqe_restart_request'`)** — `kType='lssn'` / `kKey=<lssn>`
+    ```json
+    { "lssn": 12345, "requestedAt": "2026-12-04T05:00:00Z", "requestedBy": "operator", "reason": "manual" }
+    ```
+    - `requestedAt` 이 **마지막 처리 시각보다 새로울 때만** 1회 처리한다(중복 실행 방지).
+      마지막 처리 시각은 로컬 상태 파일 `data/cqe_watchdog_state.json` 에 있다.
+    - `requestedAt` 이 없거나, 다른 LSSN 을 가리키면 무시한다.
+  - **시각 정규화**: PowerShell 7 의 `ConvertFrom-Json` 은 ISO-8601 문자열을 `DateTime`
+    객체로 바꾼다(5.1 은 바꾸지 않는다). 시각을 문자열 비교로 판정하는 지시 채널이
+    있어 `lib/Common.ps1` 의 `ConvertTo-GiipUtcIsoString` 으로 항상 UTC ISO-8601 로
+    정규화한다(형식이 흔들리면 "이미 처리한 요청인가" 판정이 깨진다).
+  - **검증**: `tests/Test-GiipWatchdog.ps1` (81개 단언) — 판정 4단계, 프로세스 판별
+    (워치독 자신 제외), 하트비트 경과 시간, 오케스트레이션(멈춤→kill→재기동→기록),
+    정상 시 무조치·무기록, 지시 채널 처리·중복 방지, Dry run, 기록 payload 형식,
+    kill 이 예외를 던지지 않음, 재기동 폴백이 같은 conhost 패턴을 쓰는지.
 - **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip 2561
   | 필드 | 의미 | 주의 |
   |---|---|---|

@@ -115,6 +115,8 @@ Get-ScheduledTask -TaskName "GIIP*"
 
 ### 🛠️ 관리 도구
 - `.\TaskSchdReg.ps1` - Task Scheduler 등록/제거
+- `.\TaskSchdRegWatchdog.ps1` - 워치독 Task Scheduler 등록/제거 (giip #7235)
+- `.\giipWatchdog.ps1` - 에이전트 생존 감시 + 무응답 시 kill·재기동
 - `.\git-auto-sync.ps1` - Git 자동 업데이트
 - `.\gitsync.ps1` - Git 수동 동기화
 

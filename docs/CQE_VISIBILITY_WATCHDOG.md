@@ -143,19 +143,28 @@ KVS 쓰기가 실패해도 큐 수집·실행은 그대로 진행한다. 실패 
 
 ### 2.2 판정 기준
 
-워치독은 매 주기마다 아래 **두 신호**를 확인한다. 둘 중 하나라도 걸리면 조치한다.
+워치독은 매 주기마다 아래를 확인한다.
 
-| 신호 | 판정 | 기본값 |
+| 신호 | 판정 | 조치 여부 |
 |---|---|---|
-| **하트비트 경과 시간** | 마지막 폴링 시각으로부터 경과 시간 > 임계값 | 15분 (폴링 주기 5분의 3배) |
-| **에이전트 프로세스** | 에이전트 프로세스가 하나도 없음 | 즉시 |
+| **재기동 지시 채널** | 새 지시가 있으면(3장) | **즉시 조치** (최우선) |
+| **하트비트 경과 시간** | 마지막 폴링 시각으로부터 경과 시간 > 임계값 | **조치** (기본 1800초 = 30분) |
+| **에이전트 프로세스** | 에이전트 프로세스가 살아 있음 | 단독으로는 조치하지 않음 |
+
+**프로세스 부재만으로는 조치하지 않는다.** 에이전트는 5분 주기 스케줄러 태스크라
+"실행 중이 아닌 구간"이 정상이다(절반 이상 시간이 프로세스가 없다). 프로세스 확인은
+"멈춘 사이에도 프로세스가 남아 있나"(교착)를 가리는 데만 쓴다 — 멈춤이 확인됐을 때
+kill 대상을 정하는 것이지, 그 자체가 멈춤의 근거가 아니다.
 
 하트비트 경과 시간은 **로컬 상태 파일**(`data/cqe_poll_state.json` 의 `lastPollAt`)에서 읽는다.
 API/네트워크가 죽어 있어도 판정할 수 있어야 하기 때문이다(무응답 시 우회 경로라는 목적).
 
-임계값은 `giipAgent.cfg` 의 `watchdogstalesec` 으로 바꾼다(없으면 900초).
-프로세스만 죽고 하트비트가 최신인 경우는 "막 실행 중인 회차"로 보고 **조치하지 않는다**
-(에이전트 사이클은 최대 수십 분 걸릴 수 있다).
+임계값 기본값이 30분인 이유: 에이전트 한 회차의 최악 소요 시간(각 Step 타임아웃 합)이
+약 36분이라, 그보다 짧으면 "살아 있지만 느린" 회차를 멈춤으로 오판해 kill·재기동한다.
+`giipAgent.cfg` 의 `watchdogstalesec` 으로 바꾼다.
+
+**하트비트 기록 자체가 없으면 조치하지 않는다.** 아직 하트비트 기능이 배포되지 않은
+호스트에서 워치독이 매 주기마다 재기동하는 것을 막기 위해서다.
 
 ### 2.3 조치 절차
 
@@ -170,6 +179,8 @@ API/네트워크가 죽어 있어도 판정할 수 있어야 하기 때문이다
    2. 그것이 실패하면(작업이 등록돼 있지 않음) 등록된 것과 **같은 패턴**으로 직접 기동한다:
       `conhost.exe --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File giipAgent3-launcher.ps1`
 4. **기록** — 조치 사실·시각·사유·결과를 KVS `cqe_watchdog` 에 남긴다(단위 3 참조).
+   **조치했을 때만** 남긴다(매 회차 기록하면 tKVS 가 불필요하게 늘어난다).
+   워치독 자신의 생존은 호스트 로컬 로그(`giipLogs\giipAgentWin_<yyyyMMdd>.log`)로 확인한다.
 
 ### 2.4 워치독 기록 형식 (`kFactor='cqe_watchdog'`)
 
@@ -197,7 +208,7 @@ API/네트워크가 죽어 있어도 판정할 수 있어야 하기 때문이다
 
 | 필드 | 의미 |
 |---|---|
-| `action` | `none`(조치 없음) / `kill_restart`(kill+재기동) / `restart_requested`(지시 채널 처리) |
+| `action` | `kill_restart`(kill+재기동) / `restart_requested`(지시 채널 처리). 조치하지 않은 회차는 기록하지 않는다 |
 | `reason` | `heartbeat_stale` / `process_missing` / `restart_request` |
 | `lastPollAt` | 마지막 폴링 시각 |
 | `ageSec` | 마지막 폴링부터 경과 시간(초) |
@@ -312,9 +323,9 @@ powershell -NoProfile -File getCqeStatus.ps1 -Json
 | 2 | `lib/CqePollHeartbeat.ps1` | 하트비트 기록·로컬 대기 상태 관리 | 구현 완료 |
 | 2 | `giipscripts/modules/CqeGet.ps1` | 폴링마다 하트비트 기록 | 구현 완료 |
 | 2 | `giipscripts/modules/CqeRun.ps1` | 실행 완료/실패를 대기 상태에 반영 | 구현 완료 |
-| 3 | `giipWatchdog.ps1` | 워치독 본체 | 예정 |
-| 3 | `TaskSchdRegWatchdog.ps1` | 워치독 Task Scheduler 등록 | 예정 |
-| 3 | `lib/Watchdog.ps1` | 워치독 판정·조치 로직(테스트 가능하도록 분리) | 예정 |
+| 3 | `giipWatchdog.ps1` | 워치독 본체 | 구현 완료 |
+| 3 | `TaskSchdRegWatchdog.ps1` | 워치독 Task Scheduler 등록 | 구현 완료 |
+| 3 | `lib/Watchdog.ps1` | 워치독 판정·조치 로직(테스트 가능하도록 분리) | 구현 완료 |
 | 4 | `getCqeStatus.ps1` | 운영자용 상태 조회 스크립트 | 예정 |
 | 2·3·4 | `tests/Test-CqePollHeartbeat.ps1`, `tests/Test-GiipWatchdog.ps1`, `tests/Test-GetCqeStatus.ps1` | 검증 | 단위별 구현 |
 

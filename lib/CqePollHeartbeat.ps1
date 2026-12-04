@@ -44,6 +44,14 @@ if (-not (Get-Command Invoke-GiipKvsPut -ErrorAction SilentlyContinue)) {
     if (Test-Path $__cphKvsPath) { . $__cphKvsPath }
 }
 
+# 시각 정규화 헬퍼(giip #7235). PowerShell 7 의 ConvertFrom-Json 은 ISO-8601
+# 문자열을 DateTime 객체로 바꾸기 때문에, 시각을 문자열 비교로 판정하려면
+# 형식을 통일해야 한다. Common.ps1 에 정의돼 있다.
+if (-not (Get-Command ConvertTo-GiipUtcIsoString -ErrorAction SilentlyContinue)) {
+    $__cphCommonPath = Join-Path (Split-Path -Path $MyInvocation.MyCommand.Path -Parent) "Common.ps1"
+    if (Test-Path $__cphCommonPath) { . $__cphCommonPath }
+}
+
 # 로그 함수가 없는 환경(단독 dot-source)에서 이 라이브러리만 쓸 수 있게 한다.
 # giipAgent3.ps1 의 Write-GiipLog 폴백과 같은 방식이다.
 if (-not (Get-Command Write-GiipLog -ErrorAction SilentlyContinue)) {
@@ -121,7 +129,9 @@ function Get-CqePollState {
         $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
         if ($null -eq $parsed) { return $state }
 
-        if ($parsed.lastPollAt) { $state.lastPollAt = "$($parsed.lastPollAt)" }
+        # 시각은 항상 UTC ISO-8601 문자열로 정규화한다(PowerShell 7 의
+        # ConvertFrom-Json 은 ISO 문자열을 DateTime 객체로 바꾸기 때문).
+        if ($parsed.lastPollAt) { $state.lastPollAt = ConvertTo-GiipUtcIsoString $parsed.lastPollAt }
 
         $total = 0
         if ($parsed.notExecutedTotal -ne $null) {
@@ -134,7 +144,7 @@ function Get-CqePollState {
             $entry = $pending[$key]
             if ($null -eq $entry) { $pending.Remove($key); continue }
             $receivedAt = ""
-            try { $receivedAt = "$($entry.receivedAt)" } catch {}
+            try { $receivedAt = ConvertTo-GiipUtcIsoString $entry.receivedAt } catch {}
             $msName = ""
             try { $msName = "$($entry.msName)" } catch {}
             $pending[$key] = @{ mslsn = "$key"; msName = $msName; receivedAt = $receivedAt }
@@ -216,7 +226,7 @@ function Add-CqePollPendingItem {
             $oldestAt = ""
             foreach ($k in @($state.pending.Keys)) {
                 $at = ""
-                try { $at = "$($state.pending[$k].receivedAt)" } catch {}
+                try { $at = ConvertTo-GiipUtcIsoString $state.pending[$k].receivedAt } catch {}
                 if ($null -eq $oldestKey -or $at -lt $oldestAt) {
                     $oldestKey = $k
                     $oldestAt = $at
@@ -304,7 +314,7 @@ function Save-CqePollHeartbeat {
         $maxWaitSec = 0
         foreach ($key in @($pending.Keys)) {
             $receivedAt = ""
-            try { $receivedAt = "$($pending[$key].receivedAt)" } catch {}
+            try { $receivedAt = ConvertTo-GiipUtcIsoString $pending[$key].receivedAt } catch {}
             $age = 0
             try {
                 $parsed = [datetime]::Parse($receivedAt, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
