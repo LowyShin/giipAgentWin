@@ -110,6 +110,7 @@ Get-ScheduledTask -TaskName "GIIP*"
 ### 🔧 개발 & 운영
 - **[문제 해결](docs/TROUBLESHOOTING.md)** - 설치/실행 문제
 - **[로그 분석](docs/LOG_ANALYSIS.md)** - 에러 로그 분석
+- **[CQE 가시성·워치독](docs/CQE_VISIBILITY_WATCHDOG.md)** - 폴링 하트비트·워치독·재기동 지시·상태 조회
 - [보안 체크리스트](../giipdb/docs/SECURITY_CHECKLIST.md) - 보안 설정
 
 ### 🛠️ 관리 도구

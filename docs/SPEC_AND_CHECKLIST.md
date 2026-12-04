@@ -140,6 +140,7 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   - 중앙 서버와 HTTPS TLS 1.2로 통신하며, 동적 AK(Session Key) 관리를 수행.
 
 ## 2. 원격 명령 실행 (CQE 시스템)
+- **설계 문서**: [`docs/CQE_VISIBILITY_WATCHDOG.md`](./CQE_VISIBILITY_WATCHDOG.md) — 폴링 하트비트·호스트 워치독·재기동 지시 채널·상태 조회 설계 (giip 7235). 기술 사양 정본은 이 절.
 - **명령 수집 (CqeGet)**: `giipscripts/modules/CqeGet.ps1`
   - `CQEQueueGet` 커맨드를 통해 실행 대기 중인 명령을 가져와 `data/queue.json`에 저장(`mslsn`/`mssn`/`script_type`/`ms_body`).
 - **명령 실행 (CqeRun)**: `giipscripts/modules/CqeRun.ps1` — giip 2546 에서 복원
