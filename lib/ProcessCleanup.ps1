@@ -152,7 +152,7 @@ function Invoke-GiipAgentProcessCleanup {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ScriptDir,
-        [int]$AgeThresholdMinutes = 30,
+        [int]$AgeThresholdMinutes = 50,
         [int]$QueryTimeoutSec = 30,
         [scriptblock]$Query = $null
     )

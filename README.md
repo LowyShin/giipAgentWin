@@ -160,11 +160,20 @@ $env:LOCALAPPDATA\GIIP\logs\
 
 ### 기동 시 정리와 메모리 로그
 에이전트는 5분 주기 실행을 시작할 때(락 획득 후) 다음을 수행합니다.
-- **자기 설치 폴더**의 에이전트 프로세스 중 30분 이상 남은 것과 부모를 잃은 step 워커를 트리째 종료하고, 로그에 `[Cleanup]` 줄(PID, 경과시간)을 남깁니다. 다른 설치본·다른 프로그램은 종료하지 않습니다.
+- **자기 설치 폴더**의 에이전트 프로세스 중 50분 이상 남은 것과 부모를 잃은 step 워커를 트리째 종료하고, 로그에 `[Cleanup]` 줄(PID, 경과시간)을 남깁니다. 다른 설치본·다른 프로그램은 종료하지 않습니다.
 - 여유 커밋/RAM 을 `[Memory]` 줄로 남깁니다. 임계값(`memwarn_commit_mb` 기본 2048, `memwarn_ram_mb` 기본 512) 미만이면 메모리 상위 프로세스를 WARN 으로 기록합니다.
 - WMI 조회가 느리거나 실패하면 해당 단계를 건너뜁니다.
 
 상세: [docs/SPEC_AND_CHECKLIST.md](docs/SPEC_AND_CHECKLIST.md) 1.3.1
+
+**실행 한도 50분**: stale 락 기준과 Task Scheduler `ExecutionTimeLimit` 은 50분입니다. 이미 설치된 곳의 작업 설정은 자동으로 바뀌지 않으므로, 작업을 등록한 사용자 계정의 **관리자** PowerShell 에서 아래를 실행하세요.
+
+```powershell
+$t = Get-ScheduledTask -TaskName "GIIP Agent Task (v3)"
+$t.Settings.ExecutionTimeLimit = "PT50M"
+Set-ScheduledTask -InputObject $t
+(Get-ScheduledTask -TaskName "GIIP Agent Task (v3)").Settings.ExecutionTimeLimit   # 기대값 PT50M
+```
 
 ### 다중 설치
 - 한 서버에 **한 번만** 설치

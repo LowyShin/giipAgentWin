@@ -25,6 +25,9 @@ Settings.ExecutionTimeLimit : PT72H   (72시간 — 57시간 hang도 이 한도 
 
 이번 PR로 `giipAgent3.ps1`에 30분 임계값 lock 메커니즘(`lib/ProcessLock.ps1`)을
 추가했다 — 시작 시 이전 인스턴스가 30분 넘게 살아있으면 강제 종료 후 진행한다.
+
+> 정정(2026-12-04): 임계값은 **50분**으로 바뀌었고 `TaskSchdReg.ps1` 의 `ExecutionTimeLimit` 도 50분이다.
+> 아래의 "30분" 서술은 당시 기록이다. 현행 사양은 `docs/SPEC_AND_CHECKLIST.md` 1.3.1, 1.5.
 **하지만 이 코드는 새 `giipAgent3.ps1` 프로세스가 실제로 시작되어야만 실행된다.**
 `MultipleInstances=IgnoreNew`인 상태에서는 이전 인스턴스가 hang된 채로 있으면
 Task Scheduler가 새 프로세스를 아예 기동하지 않으므로, lock 체크 코드가 실행될

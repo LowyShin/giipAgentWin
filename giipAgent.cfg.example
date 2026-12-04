@@ -39,6 +39,11 @@ branch = "real"
 # 예전에는 이 값이 60초로 하드코딩돼 있어 조금만 긴 작업도 조용히 잘렸다.
 # cqetimeoutsec = "600"
 #
+# 주의: 에이전트 1회 실행 한도는 50분이다. 다른 step 타임아웃이 기본값일 때
+#    cqetimeoutsec 가 1410 을 넘으면(steptimeout_cqerun 직접 지정은 1530) step
+#    타임아웃 합이 50분을 넘어 실행이 중간에 잘릴 수 있다. step 밖 시간도
+#    있으므로 그보다 작게 잡는다. (docs/SPEC_AND_CHECKLIST.md 1.5)
+#
 # ⚠️ 보이는 콘솔 창 타입('cmdui' / 'ps1ui')에는 이 값이 적용되지 않는다.
 #    해당 타입은 창을 띄우고 즉시 반환하는 fire-and-forget 이라 타임아웃도,
 #    stdout 캡처도, 종료 코드도 없다. 실행 이력에는 "기동 성공/실패"만 남는다.

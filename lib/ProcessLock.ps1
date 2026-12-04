@@ -17,7 +17,7 @@
 #
 # Usage:
 #   . (Join-Path $LibDir "ProcessLock.ps1")
-#   $lockResult = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+#   $lockResult = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 50
 #   if (-not $lockResult.ShouldProceed) { exit 0 }
 #   try {
 #       ... do work ...
@@ -57,7 +57,7 @@ function Enter-GiipAgentLock {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$LockPath,
-        [int]$StaleThresholdMinutes = 30
+        [int]$StaleThresholdMinutes = 50
     )
 
     $result = [ordered]@{

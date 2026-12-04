@@ -24,7 +24,9 @@ $LibDir = Join-Path $ScriptDir "lib"
 # from ever starting a new process, so this code doesn't even get a chance
 # to run).
 $LockPath = Join-Path $ScriptDir "giipAgent3.lock"
-$StaleLockThresholdMinutes = 30
+# 50 min: above the sum of the default step timeouts (2190s). Keep in step with
+# TaskSchdReg.ps1 ExecutionTimeLimit - see docs/SPEC_AND_CHECKLIST.md 1.5.
+$StaleLockThresholdMinutes = 50
 
 # Load Libraries (MANDATORY ORDER)
 try {

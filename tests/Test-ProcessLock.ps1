@@ -54,7 +54,7 @@ $script:HelperProcess = $null
 
 try {
     # --- 1) no lock file -> acquired immediately ------------------------------
-    $r1 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+    $r1 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 50
     Assert-True "1) no lock: ShouldProceed" $r1.ShouldProceed
     Assert-Eq   "1) no lock: Status" "AcquiredNoLock" $r1.Status
     Assert-True "1) lock file now exists" (Test-Path $LockPath)
@@ -75,7 +75,7 @@ try {
     }
     ($freshPayload | ConvertTo-Json -Compress) | Set-Content -Path $LockPath -Encoding UTF8 -Force
 
-    $r2 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+    $r2 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 50
     Assert-True "2) fresh live lock: ShouldProceed is false" (-not $r2.ShouldProceed)
     Assert-Eq   "2) fresh live lock: Status" "AlreadyRunning" $r2.Status
 
@@ -122,13 +122,13 @@ try {
     }
     ($deadPayload | ConvertTo-Json -Compress) | Set-Content -Path $LockPath -Encoding UTF8 -Force
 
-    $r4 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+    $r4 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 50
     Assert-True "4) dead-PID lock: ShouldProceed" $r4.ShouldProceed
     Assert-Eq   "4) dead-PID lock: Status" "AcquiredDeadProcess" $r4.Status
 
     # --- 5) corrupt lock file ---------------------------------------------------
     "{ this is not valid json" | Set-Content -Path $LockPath -Encoding UTF8 -Force
-    $r5 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+    $r5 = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 50
     Assert-True "5) corrupt lock: ShouldProceed" $r5.ShouldProceed
     Assert-Eq   "5) corrupt lock: Status" "AcquiredCorruptLock" $r5.Status
 

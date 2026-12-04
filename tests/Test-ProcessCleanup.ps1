@@ -70,6 +70,9 @@ $fakes = @(
     (New-Fake 101 100 "powershell.exe" (Get-Line "giipAgent3-launcher.ps1") 90),
     # hung older supervisor -> kill
     (New-Fake 200 10 "powershell.exe" (Get-Line "giipAgent3-launcher.ps1") 120),
+    # around the 50 min threshold: 49 -> keep, 51 -> kill
+    (New-Fake 210 10 "powershell.exe" (Get-Line "giipAgent3.ps1") 49),
+    (New-Fake 220 10 "powershell.exe" (Get-Line "giipAgent3.ps1") 51),
     # young supervisor with wrapper + worker -> keep
     (New-Fake 300 10 "powershell.exe" (Get-Line "giipAgent3.ps1") 5),
     (New-Fake 301 300 "conhost.exe"   ("conhost.exe --headless " + (Get-Line "giipAgentWorker.ps1")) 4),
@@ -88,9 +91,9 @@ $fakes = @(
     (New-Fake 604 10 "powershell.exe" (Get-Line "git-auto-sync.ps1") 500),
     (New-Fake 605 10 "python.exe"     "python.exe big.py" 500)
 )
-$picked = @(Select-GiipLeftoverProcess -Processes $fakes -ScriptDir $dir -SelfPid 101 -AgeThresholdMinutes 30 -Now $now)
+$picked = @(Select-GiipLeftoverProcess -Processes $fakes -ScriptDir $dir -SelfPid 101 -AgeThresholdMinutes 50 -Now $now)
 $ids = (@($picked | ForEach-Object { $_.ProcessId }) | Sort-Object) -join ","
-Assert-True "A) selected exactly 200,401,402,501 (got $ids)" ($ids -eq "200,401,402,501")
+Assert-True "A) selected exactly 200,220,401,402,501 (got $ids)" ($ids -eq "200,220,401,402,501")
 Assert-True "A) reason of 200 is Stale" (($picked | Where-Object { $_.ProcessId -eq 200 }).Reason -eq "Stale")
 Assert-True "A) reason of 402 is OrphanWorker" (($picked | Where-Object { $_.ProcessId -eq 402 }).Reason -eq "OrphanWorker")
 
@@ -164,7 +167,7 @@ try {
     $liveOwn = Start-SleepingWorker -InstallDir $Own
     Assert-True "C) all three workers alive before cleanup" ((Test-Alive $orphanOwn) -and (Test-Alive $orphanOther) -and (Test-Alive $liveOwn))
     $script:Log.Clear()
-    Invoke-GiipAgentProcessCleanup -ScriptDir $Own -AgeThresholdMinutes 30 -QueryTimeoutSec 300
+    Invoke-GiipAgentProcessCleanup -ScriptDir $Own -AgeThresholdMinutes 50 -QueryTimeoutSec 300
     Start-Sleep -Milliseconds 500
     Assert-True "C) MUST kill: orphan worker of this install (PID $orphanOwn)" (-not (Test-Alive $orphanOwn))
     Assert-True "C) MUST NOT kill: orphan worker of another install (PID $orphanOther)" (Test-Alive $orphanOther)
@@ -179,7 +182,7 @@ try {
     # lock written long before the process started = PID reuse -> must survive
     (@{ Pid = $tree.Parent; StartTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(-90).ToString("o") } | ConvertTo-Json -Compress) |
         Set-Content -Path $LockPath -Encoding UTF8 -Force
-    $reuse = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 30
+    $reuse = Enter-GiipAgentLock -LockPath $LockPath -StaleThresholdMinutes 50
     Assert-True "D) reused PID: Status AcquiredReusedPid (got $($reuse.Status))" ($reuse.Status -eq "AcquiredReusedPid")
     Assert-True "D) reused PID: process NOT killed" ((Test-Alive $tree.Parent) -and (Test-Alive $tree.Child))
 

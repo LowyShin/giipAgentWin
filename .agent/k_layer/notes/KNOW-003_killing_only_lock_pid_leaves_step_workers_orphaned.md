@@ -1,4 +1,4 @@
-# KNOW-003: 락 PID 하나만 종료하면 step 워커가 고아로 남는다, step 타임아웃 합은 30분 한도보다 길다
+# KNOW-003: 락 PID 하나만 종료하면 step 워커가 고아로 남는다, step 타임아웃 합(36.5분)에 맞춰 실행 한도는 50분
 
 > 등록: 2026-12-03 | source: 2026-12-03 대화형 세션의 사용자 지시 작업 (CSN 47, giip 제품)
 > 관련: giip 2338(stale 락), giip 6163(슈퍼바이저/워커 분리) | tKB csn=47 kbSn 7668
@@ -12,6 +12,9 @@
   자식보다 늦으면 PID 재사용이므로 "부모 없음"이다.
 - **주장 3 (한도 불일치)**: Step 기본 타임아웃 합은 2190초(60+90+720+420+120+180+180+240+180)로 30분(1800초)보다 길다.
   `TaskSchdReg.ps1` 의 `ExecutionTimeLimit` 30분을 기존 태스크에 자동 적용하기 전에 이 값을 먼저 맞춰야 한다.
+  > 정정(2026-12-04, 사용자 지시): stale 락 기준, 정리 기준, `ExecutionTimeLimit` 을 **50분**으로 올렸다. 합 = `1590 + cqetimeoutsec` 초라
+  > `cqetimeoutsec` 가 1410 을 넘으면(`steptimeout_cqerun` 직접 지정은 1530) 50분을 넘는다(step 밖 시간 제외). 기존 설치본의 예약 작업은
+  > 관리자 PowerShell 에서 `Settings.ExecutionTimeLimit = "PT50M"` 후 `Set-ScheduledTask` 해야 반영된다.
 - **관측(작업 지시에 담긴 실측)**: 2026-12-03 02:01 Lowy-DP01 에서 가상 메모리 고갈(System 이벤트 Resource-Exhaustion-Detector 2004) 뒤
   거의 모든 step 이 `Worker timeout` 이었다. 등록된 태스크의 `ExecutionTimeLimit` 은 PT72H 였다. 메모리 고갈의 원인 프로세스
   (python.exe 2개)와 에이전트의 관계는 확인되지 않았다.
