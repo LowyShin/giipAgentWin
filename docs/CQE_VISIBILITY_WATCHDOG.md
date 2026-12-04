@@ -303,6 +303,9 @@ powershell -NoProfile -File getCqeStatus.ps1 -Lssn 12345
 powershell -NoProfile -File getCqeStatus.ps1 -Json
 ```
 
+조회 스크립트는 **읽기 전용**이다(KVS 를 쓰지 않는다).
+`STALLED` 판정일 때만 종료 코드가 2 가 된다(자동 처리용).
+
 ### 4.3 판정
 
 | 조건 | 판정 |
@@ -310,7 +313,7 @@ powershell -NoProfile -File getCqeStatus.ps1 -Json
 | 마지막 폴링이 임계값 이내 | `ALIVE` (에이전트 살아 있음) |
 | 마지막 폴링이 임계값 초과 | `STALLED` (폴링 멈춤 — 에이전트 정지 또는 워커 교착 의심) |
 | 폴링 기록 자체가 없음 | `NO_HEARTBEAT` (하트비트 기능 미적용 또는 처음 실행 전) |
-| 마지막 폴링이 임계값 초과 + 워치독 기록에 kill·재기동 있음 | `RECOVERED` (워치독이 이미 조치함) |
+| 마지막 폴링이 임계값 초과 + 워치독이 **더 나중에** kill·재기동함 | `RECOVERED` (워치독이 이미 조치함, 새 폴링 대기 중) |
 
 ---
 
@@ -326,8 +329,9 @@ powershell -NoProfile -File getCqeStatus.ps1 -Json
 | 3 | `giipWatchdog.ps1` | 워치독 본체 | 구현 완료 |
 | 3 | `TaskSchdRegWatchdog.ps1` | 워치독 Task Scheduler 등록 | 구현 완료 |
 | 3 | `lib/Watchdog.ps1` | 워치독 판정·조치 로직(테스트 가능하도록 분리) | 구현 완료 |
-| 4 | `getCqeStatus.ps1` | 운영자용 상태 조회 스크립트 | 예정 |
-| 2·3·4 | `tests/Test-CqePollHeartbeat.ps1`, `tests/Test-GiipWatchdog.ps1`, `tests/Test-GetCqeStatus.ps1` | 검증 | 단위별 구현 |
+| 4 | `getCqeStatus.ps1` | 운영자용 상태 조회 스크립트 | 구현 완료 |
+| 4 | `lib/CqeStatus.ps1` | 조회·판정 로직 | 구현 완료 |
+| 2·3·4 | `tests/Test-CqePollHeartbeat.ps1`, `tests/Test-GiipWatchdog.ps1`, `tests/Test-GetCqeStatus.ps1` | 검증 | 구현 완료 |
 
 ---
 

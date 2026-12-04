@@ -329,6 +329,34 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
     (워치독 자신 제외), 하트비트 경과 시간, 오케스트레이션(멈춤→kill→재기동→기록),
     정상 시 무조치·무기록, 지시 채널 처리·중복 방지, Dry run, 기록 payload 형식,
     kill 이 예외를 던지지 않음, 재기동 폴백이 같은 conhost 패턴을 쓰는지.
+- **상태 조회 (`getCqeStatus.ps1`) — giip 7235 (단위 4)**
+  - **목적**: LSSN 별로 "에이전트 생존 / 마지막 실행 / 미실행 건수 / 최대 대기 시간 /
+    워치독 최근 조치"를 **한 번에** 본다. 큐 데이터만으로는 "죽었다"와 "일이 없었다"를
+    구분할 수 없다는 문제를(giip #7235 출발점) 운영자가 즉시 판단할 수 있게 한다.
+  - **구성**
+    | 항목 | 값 |
+    |---|---|
+    | 본체 | `getCqeStatus.ps1` (루트, 운영자용) |
+    | 조회·판정 로직 | `lib/CqeStatus.ps1` (`Get-CqeStatusSnapshot` / `Get-CqeStatusVerdict` / `Format-CqeStatusReport`) |
+    | 읽는 KVS factor | `cqe_poll_heartbeat` / `cqe_exec_log` / `cqe_watchdog` (모두 `kType='lssn'`, `kKey=<lssn>`) |
+    | 쓰기 | **없음** — 이 스크립트는 읽기 전용이다 |
+  - **사용**
+    ```powershell
+    powershell -NoProfile -File getCqeStatus.ps1              # 이 호스트의 lssn
+    powershell -NoProfile -File getCqeStatus.ps1 -Lssn 12345 # 다른 LSSN
+    powershell -NoProfile -File getCqeStatus.ps1 -Json        # 기계 처리용
+    powershell -NoProfile -File getCqeStatus.ps1 -StaleSec 900
+    ```
+  - **판정(verdict)**
+    | 판정 | 조건 |
+    |---|---|
+    | `ALIVE` | 하트비트 경과 ≤ 임계값(기본 1800초) |
+    | `STALLED` | 하트비트 경과 > 임계값이고 워치독이 아직 조치하지 않음 |
+    | `RECOVERED` | 하트비트 경과 > 임계값이지만 워치독이 **더 나중에** kill·재기동함(아직 새 폴링이 오지 않음) |
+    | `NO_HEARTBEAT` | 하트비트 기록 자체가 없음(기능 미적용 또는 첫 실행 전) |
+    - 종료 코드: `STALLED` 는 2, 그 외는 0. 스크립트에서 자동 처리할 때 쓸 수 있다.
+  - **검증**: `tests/Test-GetCqeStatus.ps1` (34개 단언) — 4가지 판정, 마지막 실행
+    시작·종료 시각, 미실행 건수·최대 대기 시간, 보고서 항목, 시각 ISO 정규화, 읽기 전용.
 - **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip 2561
   | 필드 | 의미 | 주의 |
   |---|---|---|
