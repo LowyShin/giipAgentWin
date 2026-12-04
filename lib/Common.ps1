@@ -6,6 +6,38 @@
 
 $ErrorActionPreference = "Stop"
 
+# Function: 시각 값을 UTC ISO-8601 문자열로 정규화한다 (giip #7235).
+#
+# 왜 필요한가:
+#   PowerShell 7 의 ConvertFrom-Json 은 ISO-8601 처럼 보이는 문자열을
+#   **DateTime 객체로 바꾼다**(PowerShell 5.1 은 바꾸지 않는다). 그래서 JSON 에서
+#   읽은 시각을 그대로 문자열로 쓰면 PowerShell 버전에 따라 형식이 달라진다
+#   ("2026-12-04T05:00:00Z" vs "12/04/2026 05:00:00"). 시각을 **문자열 비교**로
+#   판정하는 곳(워치독의 재기동 지시 채널, 하트비트 경과 시간)이 있어 형식이
+#   흔들리면 판정이 깨진다. 여기서 항상 같은 형식으로 정규화한다.
+#
+# 입력: DateTime 객체 / ISO 문자열 / 그 외
+# 반환: "yyyy-MM-ddTHH:mm:ssZ" (UTC) 문자열. 해석할 수 없으면 빈 문자열.
+function ConvertTo-GiipUtcIsoString {
+    param($Value)
+
+    if ($null -eq $Value) { return "" }
+
+    if ($Value -is [datetime]) {
+        return $Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    }
+
+    $text = "$Value".Trim()
+    if ($text -eq '') { return "" }
+
+    try {
+        $parsed = [datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+        return $parsed.ToString("yyyy-MM-ddTHH:mm:ssZ")
+    } catch {
+        return ""
+    }
+}
+
 # Function: Log to local file and console
 # giip #2338: previously this only wrote to the console (Write-Host), so when
 # giipAgent3.ps1 hung (2026-09-09~11 incident) there was no on-disk trail to

@@ -110,10 +110,14 @@ Get-ScheduledTask -TaskName "GIIP*"
 ### 🔧 개발 & 운영
 - **[문제 해결](docs/TROUBLESHOOTING.md)** - 설치/실행 문제
 - **[로그 분석](docs/LOG_ANALYSIS.md)** - 에러 로그 분석
+- **[CQE 가시성·워치독](docs/CQE_VISIBILITY_WATCHDOG.md)** - 폴링 하트비트·워치독·재기동 지시·상태 조회
 - [보안 체크리스트](../giipdb/docs/SECURITY_CHECKLIST.md) - 보안 설정
 
 ### 🛠️ 관리 도구
 - `.\TaskSchdReg.ps1` - Task Scheduler 등록/제거
+- `.\TaskSchdRegWatchdog.ps1` - 워치독 Task Scheduler 등록/제거 (giip #7235)
+- `.\giipWatchdog.ps1` - 에이전트 생존 감시 + 무응답 시 kill·재기동
+- `.\getCqeStatus.ps1` - LSSN 별 CQE 상태 조회(마지막 폴링·마지막 실행·미실행 건수)
 - `.\git-auto-sync.ps1` - Git 자동 업데이트
 - `.\gitsync.ps1` - Git 수동 동기화
 

@@ -140,6 +140,7 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
   - 중앙 서버와 HTTPS TLS 1.2로 통신하며, 동적 AK(Session Key) 관리를 수행.
 
 ## 2. 원격 명령 실행 (CQE 시스템)
+- **설계 문서**: [`docs/CQE_VISIBILITY_WATCHDOG.md`](./CQE_VISIBILITY_WATCHDOG.md) — 폴링 하트비트·호스트 워치독·재기동 지시 채널·상태 조회 설계 (giip 7235). 기술 사양 정본은 이 절.
 - **명령 수집 (CqeGet)**: `giipscripts/modules/CqeGet.ps1`
   - `CQEQueueGet` 커맨드를 통해 실행 대기 중인 명령을 가져와 `data/queue.json`에 저장(`mslsn`/`mssn`/`script_type`/`ms_body`).
 - **명령 실행 (CqeRun)**: `giipscripts/modules/CqeRun.ps1` — giip 2546 에서 복원
@@ -218,6 +219,144 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
     - API(SK 인증): `KVSGet kType kKey kFactor` → `kType=lssn`, `kKey=<lssn>`, `kFactor=cqe_exec_log`.
   - **검증**: `tests/Test-CqeExecLog.ps1` (46개 단언) — 수신/시작/종료/출력등록 순서, 성공·실패
     값, KVS 실패 격리, 값 스키마·오류 길이 제한·비밀값 미포함, 로그 라이브러리 부재 시 폴백.
+- **폴링 하트비트 (`kFactor='cqe_poll_heartbeat'`) — giip 7235**
+  - **왜**: 큐(tMgmtQue)에는 "에이전트가 큐 항목을 가져갔다"는 사실만 남는다. 큐에 실행 행이
+    하나도 없으면 흔적이 아예 없어서 **"에이전트가 죽었다"와 "실행할 일이 없었다"를 구분할 수
+    없다**. 실제로 "실행 전 스냅샷"을 "정지"로 오독한 사례가 한 번 발생했다(giip #6836 원인 조사).
+    이 하트비트는 **폴링한 사실 자체**를 남겨 두 가지를 즉시 구분 가능하게 만든다.
+  - **기록 경로**: `lib/CqePollHeartbeat.ps1` (`Save-CqePollHeartbeat`) → `lib/Kvs.ps1`
+    `Invoke-GiipKvsPut` → API `KVSPut kType kKey kFactor kValue` → SP `pApiKVSPutbySk`.
+    호출부: `giipscripts/modules/CqeGet.ps1`.
+  - **KVS 행 형태**: `kType='lssn'` / `kKey=<lssn>` / `kFactor='cqe_poll_heartbeat'`.
+    기존 factor `cqeresult`·`cqe_exec_log` 와 동일한 형태이며, `kKey` 를 합성하지 않는
+    이유도 같다(`pApiKVSPutbySk` 의 `kType='lssn'` 검증이 숫자 `kKey` 를 요구한다).
+  - **언제 기록하는가**: **매 폴링마다** 기록한다. 큐가 비었거나(404) API 호출이 실패해도
+    기록한다 — "폴링했다"는 사실과 "실행할 것이 있었다"는 사실은 별개다.
+  - **값(`kValue`) 형식**
+
+    | 필드 | 설명 |
+    |---|---|
+    | `lssn` | 서버 번호 |
+    | `hostname` | 호스트명 |
+    | `ts` | 폴링 시각(UTC, ISO-8601 `2026-12-04T04:51:43Z`) |
+    | `pollResult` | `queued`(배급 1건) / `empty`(큐 없음) / `error`(API 실패) |
+    | `queuedCount` | 이번 폴링에서 실행 대상으로 배급받은 건수 (0 또는 1) |
+    | `notExecutedCount` | **미실행으로 남은 건수** — 이전 회차부터 대기 중인(갇힌) 건수 |
+    | `notExecutedTotal` | 미실행 누적 건수 (에이전트 재기동 후에도 유지) |
+    | `maxWaitSec` | 갇힌 건 가운데 가장 오래된 건의 대기 시간(초) |
+
+  - **"미실행으로 돌려준 건수" 의 정의**: 큐에서 **배급은 받았지만 실행되지 않은** 건수.
+    배급과 실행은 별개 단계다.
+    - 실행 시작 전에 막힘(빈 본문·미지원 스크립트 타입) → 미실행 1건으로 **누적**
+      (`notExecutedTotal` 증가)
+    - 배급 후 에이전트가 멈춰 실행 시작 못 함 → 해당 건이 대기 목록에 남음
+    - 실행까지 도달함(성공/실패 무관) → 대기 목록에서 제거. 실패도 "실행은 했다"이므로
+      미실행으로 세지 않는다(`cqe_exec_log` 의 `finish.success=false` 로 구분된다)
+  - **로컬 상태 파일**: `data/cqe_poll_state.json` — 대기 항목(mslsn·수신 시각)·미실행 누적
+    건수·마지막 폴링 시각을 든다. DB 를 건드리지 않고 에이전트만 알 수 있는 정보이며,
+    **워치독이 이 파일을 읽어 에이전트 생존을 판정한다**(API/네트워크가 죽어 있어도
+    판정되어야 하기 때문). `CleanState` 의 삭제 대상(`queue.json`/`task_result.json`/
+    `last_run.json`)에 포함되지 않으므로 회차 사이에 유지된다.
+  - **기록 순서**: `CqeGet` 는 **하트비트를 먼저** 쓰고 그다음 대기 목록에 항목을 넣는다.
+    그래야 `notExecutedCount` 가 **이전 회차부터 갇힌 건만** 세게 된다. 이번 폴링에서 방금
+    배급받은 항목은 정상 흐름(같은 회차의 Step 2.5 에서 실행)이라 미실행으로 세면 안 된다 —
+    세면 매 바쁜 회차마다 "미실행 1건"이 보여 운영자가 즉시 알아볼 수 없게 된다.
+  - **넣지 않는 것**: 스크립트 본문(`ms_body`), 출력 전문, `SK`·`AK` 등 비밀값.
+  - **실패 격리**: 하트비트 쓰기가 실패해도 큐 수집/실행은 막지 않는다. 전 구간 try/catch 하고
+    실패 시 로컬 로그에만 남긴다. 단 **마지막 폴링 시각(로컬 상태 파일)은 KVS 쓰기 전에 갱신**
+    한다 — 워치독의 생존 판정이 KVS 쓰기 성공에 묶이면 안 된다.
+  - **조회 방법**
+    - 화면: `/{locale}/kvslist?kKey=<lssn>&kFactor=cqe_poll_heartbeat`
+    - API(SK 인증): `KVSGet kType kKey kFactor` → `kType=lssn`, `kKey=<lssn>`, `kFactor=cqe_poll_heartbeat`
+  - **검증**: `tests/Test-CqePollHeartbeat.ps1` (49개 단언) — 큐가 비었어도 기록, 배급 시
+    `queued`, API 실패 시 `error`, 미실행 건수/최대 대기 시간 값, 실행 후 대기 항목 제거,
+    실행 전 막힘 시 미실행 누적 증가, KVS 실패 격리, 라이브러리 부재 시 폴백, 값 스키마·비밀값 미포함.
+- **호스트 로컬 워치독 (`giipWatchdog.ps1`) — giip 7235**
+  - **왜**: "에이전트·담당 세션이 무응답이면 닿을 수 있는 제어 경로가 없다"가 이 워치독의
+    목적이다. **에이전트와 별개 프로세스**로 돌아서, 담당 세션이 무응답이어도 스스로
+    판단해 kill·재기동한다.
+  - **구성**
+    | 항목 | 값 |
+    |---|---|
+    | 본체 | `giipWatchdog.ps1` (루트) |
+    | 판정·조치 로직 | `lib/Watchdog.ps1` (테스트 가능하도록 분리) |
+    | 등록 | `TaskSchdRegWatchdog.ps1` — Task Scheduler 작업 `GIIP Agent Watchdog (v1)`, 5분 주기 |
+    | 실행 패턴 | `conhost.exe --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File giipWatchdog.ps1` |
+    | 기존 파일 | `TaskSchdReg.ps1` / `giipAgent3-launcher.ps1` 는 **수정하지 않는다** |
+  - **판정 (`Get-WatchdogDecision` — 순수 함수)**
+    | 순서 | 조건 | 조치 |
+    |---|---|---|
+    | 1 | 재기동 지시 채널에 새 지시가 있음 | `restart_requested` (최우선) |
+    | 2 | 하트비트를 알 수 없음(기록 파일 없음) | 없음 — 재기동 루프 방지 |
+    | 3 | 하트비트 경과 ≤ 임계값 | 없음 (`alive`) |
+    | 4 | 하트비트 경과 > 임계값 | `kill_restart` (`heartbeat_stale`) |
+    - 임계값: `giipAgent.cfg` 의 `watchdogstalesec`, 기본 **1800초(30분)**.
+      한 회차의 최악 소요 시간(각 Step 타임아웃 합)이 약 36분이라 그보다 짧으면
+      "살아 있지만 느린" 회차를 오판해 kill·재기동한다.
+    - **에이전트 프로세스 부재만으로는 조치하지 않는다.** 에이전트는 5분 주기
+      스케줄러 태스크라 "실행 중이 아닌 구간"이 정상이다. 프로세스 확인은 멈춤이
+      확인됐을 때 **kill 대상**을 정하는 데 쓴다.
+  - **조치 절차**: kill(`taskkill.exe /PID <pid> /T /F`) → 2초 대기 →
+    재기동(`Start-ScheduledTask "GIIP Agent Task (v3)"` 우선, 실패하면 등록된 작업과
+    **같은 conhost --headless 패턴**으로 `giipAgent3-launcher.ps1` 직접 기동) →
+    KVS 기록. 워치독 자신은 kill 대상에서 제외한다.
+  - **기록 (`kFactor='cqe_watchdog'`)** — `kType='lssn'` / `kKey=<lssn>`
+    | 필드 | 의미 |
+    |---|---|
+    | `ts` | 조치 시각(UTC ISO-8601) |
+    | `action` | `kill_restart` / `restart_requested` |
+    | `reason` | `heartbeat_stale` / `restart_request` |
+    | `detail` | 판정 근거 문자열 |
+    | `lastPollAt` / `ageSec` | 마지막 폴링 시각 / 그로부터의 경과 시간(초) |
+    | `killedPids` | kill 한 PID 목록 |
+    | `restartMethod` | `scheduled_task` / `direct_launch` |
+    | `success` | 조치 성공 여부 |
+    | `error` | 실패 사유(있을 때만) |
+    - **조치했을 때만** 기록한다(매 회차 기록하면 tKVS 가 불필요하게 늘어난다).
+      워치독 자신의 생존은 호스트 로컬 로그로 확인한다.
+  - **재기동 지시 채널 (`kFactor='cqe_restart_request'`)** — `kType='lssn'` / `kKey=<lssn>`
+    ```json
+    { "lssn": 12345, "requestedAt": "2026-12-04T05:00:00Z", "requestedBy": "operator", "reason": "manual" }
+    ```
+    - `requestedAt` 이 **마지막 처리 시각보다 새로울 때만** 1회 처리한다(중복 실행 방지).
+      마지막 처리 시각은 로컬 상태 파일 `data/cqe_watchdog_state.json` 에 있다.
+    - `requestedAt` 이 없거나, 다른 LSSN 을 가리키면 무시한다.
+  - **시각 정규화**: PowerShell 7 의 `ConvertFrom-Json` 은 ISO-8601 문자열을 `DateTime`
+    객체로 바꾼다(5.1 은 바꾸지 않는다). 시각을 문자열 비교로 판정하는 지시 채널이
+    있어 `lib/Common.ps1` 의 `ConvertTo-GiipUtcIsoString` 으로 항상 UTC ISO-8601 로
+    정규화한다(형식이 흔들리면 "이미 처리한 요청인가" 판정이 깨진다).
+  - **검증**: `tests/Test-GiipWatchdog.ps1` (81개 단언) — 판정 4단계, 프로세스 판별
+    (워치독 자신 제외), 하트비트 경과 시간, 오케스트레이션(멈춤→kill→재기동→기록),
+    정상 시 무조치·무기록, 지시 채널 처리·중복 방지, Dry run, 기록 payload 형식,
+    kill 이 예외를 던지지 않음, 재기동 폴백이 같은 conhost 패턴을 쓰는지.
+- **상태 조회 (`getCqeStatus.ps1`) — giip 7235 (단위 4)**
+  - **목적**: LSSN 별로 "에이전트 생존 / 마지막 실행 / 미실행 건수 / 최대 대기 시간 /
+    워치독 최근 조치"를 **한 번에** 본다. 큐 데이터만으로는 "죽었다"와 "일이 없었다"를
+    구분할 수 없다는 문제를(giip #7235 출발점) 운영자가 즉시 판단할 수 있게 한다.
+  - **구성**
+    | 항목 | 값 |
+    |---|---|
+    | 본체 | `getCqeStatus.ps1` (루트, 운영자용) |
+    | 조회·판정 로직 | `lib/CqeStatus.ps1` (`Get-CqeStatusSnapshot` / `Get-CqeStatusVerdict` / `Format-CqeStatusReport`) |
+    | 읽는 KVS factor | `cqe_poll_heartbeat` / `cqe_exec_log` / `cqe_watchdog` (모두 `kType='lssn'`, `kKey=<lssn>`) |
+    | 쓰기 | **없음** — 이 스크립트는 읽기 전용이다 |
+  - **사용**
+    ```powershell
+    powershell -NoProfile -File getCqeStatus.ps1              # 이 호스트의 lssn
+    powershell -NoProfile -File getCqeStatus.ps1 -Lssn 12345 # 다른 LSSN
+    powershell -NoProfile -File getCqeStatus.ps1 -Json        # 기계 처리용
+    powershell -NoProfile -File getCqeStatus.ps1 -StaleSec 900
+    ```
+  - **판정(verdict)**
+    | 판정 | 조건 |
+    |---|---|
+    | `ALIVE` | 하트비트 경과 ≤ 임계값(기본 1800초) |
+    | `STALLED` | 하트비트 경과 > 임계값이고 워치독이 아직 조치하지 않음 |
+    | `RECOVERED` | 하트비트 경과 > 임계값이지만 워치독이 **더 나중에** kill·재기동함(아직 새 폴링이 오지 않음) |
+    | `NO_HEARTBEAT` | 하트비트 기록 자체가 없음(기능 미적용 또는 첫 실행 전) |
+    - 종료 코드: `STALLED` 는 2, 그 외는 0. 스크립트에서 자동 처리할 때 쓸 수 있다.
+  - **검증**: `tests/Test-GetCqeStatus.ps1` (34개 단언) — 4가지 판정, 마지막 실행
+    시작·종료 시각, 미실행 건수·최대 대기 시간, 보고서 항목, 시각 ISO 정규화, 읽기 전용.
 - **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip 2561
   | 필드 | 의미 | 주의 |
   |---|---|---|
