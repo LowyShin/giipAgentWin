@@ -92,9 +92,13 @@
 
 | 상태 | 어떻게 세는가 |
 |---|---|
-| 큐 배급 → 실행 시작 전 막힘 (빈 본문·미지원 스크립트 타입) | 미실행 1건으로 **누적**(`notExecutedTotal` 증가) |
-| 큐 배급 → 에이전트가 멈춰 실행 시작 못 함 | 미실행 1건으로 **누적** + 해당 건이 대기 목록에 남음 |
-| 큐 배급 → 실행 완료 | 대기 목록에서 제거 (미실행 아님) |
+| 큐 배급 → 실행 시작 전 막힘 (빈 본문·미지원 스크립트 타입) | 대기 목록에서 제거 + 미실행 **누적** 1건(`notExecutedTotal` 증가) |
+| 큐 배급 → 에이전트가 멈춰 실행 시작 못 함 | 대기 목록에 **남음** → `notExecutedCount`·`maxWaitSec` 에 반영 |
+| 큐 배급 → 실행 완료(성공/실패 무관) | 대기 목록에서 제거 (미실행 아님) |
+
+> **하트비트를 먼저 쓰고 대기 목록에 항목을 나중에 넣는다.** 그래서 `notExecutedCount` 는
+> **이전 회차부터 갇힌 건만** 센다. 이번 폴링에서 방금 배급받은 항목은 정상 흐름이므로
+> (같은 회차의 실행 단계에서 처리된다) 미실행으로 세지 않는다.
 
 에이전트는 대기 목록을 로컬 상태 파일(`data/cqe_poll_state.json`)에 들고 있다.
 워치독과 상태 조회 스크립트는 이 파일이 아니라 **KVS 에 적재된 하트비트 값**을 읽는다.
@@ -305,14 +309,14 @@ powershell -NoProfile -File getCqeStatus.ps1 -Json
 |---|---|---|---|
 | 1 | `docs/CQE_VISIBILITY_WATCHDOG.md` (이 문서) | 설계 | 구현 완료 |
 | 1 | `docs/SPEC_AND_CHECKLIST.md` §2 | 기술 사양 정본 | 단위별 갱신 |
-| 2 | `lib/CqePollHeartbeat.ps1` | 하트비트 기록·로컬 대기 상태 관리 | 예정 |
-| 2 | `giipscripts/modules/CqeGet.ps1` | 폴링마다 하트비트 기록 | 예정 |
-| 2 | `giipscripts/modules/CqeRun.ps1` | 실행 완료/실패를 대기 상태에 반영 | 예정 |
+| 2 | `lib/CqePollHeartbeat.ps1` | 하트비트 기록·로컬 대기 상태 관리 | 구현 완료 |
+| 2 | `giipscripts/modules/CqeGet.ps1` | 폴링마다 하트비트 기록 | 구현 완료 |
+| 2 | `giipscripts/modules/CqeRun.ps1` | 실행 완료/실패를 대기 상태에 반영 | 구현 완료 |
 | 3 | `giipWatchdog.ps1` | 워치독 본체 | 예정 |
 | 3 | `TaskSchdRegWatchdog.ps1` | 워치독 Task Scheduler 등록 | 예정 |
 | 3 | `lib/Watchdog.ps1` | 워치독 판정·조치 로직(테스트 가능하도록 분리) | 예정 |
 | 4 | `getCqeStatus.ps1` | 운영자용 상태 조회 스크립트 | 예정 |
-| 2·3·4 | `tests/Test-CqePollHeartbeat.ps1`, `tests/Test-GiipWatchdog.ps1`, `tests/Test-GetCqeStatus.ps1` | 검증 | 예정 |
+| 2·3·4 | `tests/Test-CqePollHeartbeat.ps1`, `tests/Test-GiipWatchdog.ps1`, `tests/Test-GetCqeStatus.ps1` | 검증 | 단위별 구현 |
 
 ---
 

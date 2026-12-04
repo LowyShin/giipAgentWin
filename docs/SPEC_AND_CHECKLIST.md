@@ -219,6 +219,58 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
     - API(SK 인증): `KVSGet kType kKey kFactor` → `kType=lssn`, `kKey=<lssn>`, `kFactor=cqe_exec_log`.
   - **검증**: `tests/Test-CqeExecLog.ps1` (46개 단언) — 수신/시작/종료/출력등록 순서, 성공·실패
     값, KVS 실패 격리, 값 스키마·오류 길이 제한·비밀값 미포함, 로그 라이브러리 부재 시 폴백.
+- **폴링 하트비트 (`kFactor='cqe_poll_heartbeat'`) — giip 7235**
+  - **왜**: 큐(tMgmtQue)에는 "에이전트가 큐 항목을 가져갔다"는 사실만 남는다. 큐에 실행 행이
+    하나도 없으면 흔적이 아예 없어서 **"에이전트가 죽었다"와 "실행할 일이 없었다"를 구분할 수
+    없다**. 실제로 "실행 전 스냅샷"을 "정지"로 오독한 사례가 한 번 발생했다(giip #6836 원인 조사).
+    이 하트비트는 **폴링한 사실 자체**를 남겨 두 가지를 즉시 구분 가능하게 만든다.
+  - **기록 경로**: `lib/CqePollHeartbeat.ps1` (`Save-CqePollHeartbeat`) → `lib/Kvs.ps1`
+    `Invoke-GiipKvsPut` → API `KVSPut kType kKey kFactor kValue` → SP `pApiKVSPutbySk`.
+    호출부: `giipscripts/modules/CqeGet.ps1`.
+  - **KVS 행 형태**: `kType='lssn'` / `kKey=<lssn>` / `kFactor='cqe_poll_heartbeat'`.
+    기존 factor `cqeresult`·`cqe_exec_log` 와 동일한 형태이며, `kKey` 를 합성하지 않는
+    이유도 같다(`pApiKVSPutbySk` 의 `kType='lssn'` 검증이 숫자 `kKey` 를 요구한다).
+  - **언제 기록하는가**: **매 폴링마다** 기록한다. 큐가 비었거나(404) API 호출이 실패해도
+    기록한다 — "폴링했다"는 사실과 "실행할 것이 있었다"는 사실은 별개다.
+  - **값(`kValue`) 형식**
+
+    | 필드 | 설명 |
+    |---|---|
+    | `lssn` | 서버 번호 |
+    | `hostname` | 호스트명 |
+    | `ts` | 폴링 시각(UTC, ISO-8601 `2026-12-04T04:51:43Z`) |
+    | `pollResult` | `queued`(배급 1건) / `empty`(큐 없음) / `error`(API 실패) |
+    | `queuedCount` | 이번 폴링에서 실행 대상으로 배급받은 건수 (0 또는 1) |
+    | `notExecutedCount` | **미실행으로 남은 건수** — 이전 회차부터 대기 중인(갇힌) 건수 |
+    | `notExecutedTotal` | 미실행 누적 건수 (에이전트 재기동 후에도 유지) |
+    | `maxWaitSec` | 갇힌 건 가운데 가장 오래된 건의 대기 시간(초) |
+
+  - **"미실행으로 돌려준 건수" 의 정의**: 큐에서 **배급은 받았지만 실행되지 않은** 건수.
+    배급과 실행은 별개 단계다.
+    - 실행 시작 전에 막힘(빈 본문·미지원 스크립트 타입) → 미실행 1건으로 **누적**
+      (`notExecutedTotal` 증가)
+    - 배급 후 에이전트가 멈춰 실행 시작 못 함 → 해당 건이 대기 목록에 남음
+    - 실행까지 도달함(성공/실패 무관) → 대기 목록에서 제거. 실패도 "실행은 했다"이므로
+      미실행으로 세지 않는다(`cqe_exec_log` 의 `finish.success=false` 로 구분된다)
+  - **로컬 상태 파일**: `data/cqe_poll_state.json` — 대기 항목(mslsn·수신 시각)·미실행 누적
+    건수·마지막 폴링 시각을 든다. DB 를 건드리지 않고 에이전트만 알 수 있는 정보이며,
+    **워치독이 이 파일을 읽어 에이전트 생존을 판정한다**(API/네트워크가 죽어 있어도
+    판정되어야 하기 때문). `CleanState` 의 삭제 대상(`queue.json`/`task_result.json`/
+    `last_run.json`)에 포함되지 않으므로 회차 사이에 유지된다.
+  - **기록 순서**: `CqeGet` 는 **하트비트를 먼저** 쓰고 그다음 대기 목록에 항목을 넣는다.
+    그래야 `notExecutedCount` 가 **이전 회차부터 갇힌 건만** 세게 된다. 이번 폴링에서 방금
+    배급받은 항목은 정상 흐름(같은 회차의 Step 2.5 에서 실행)이라 미실행으로 세면 안 된다 —
+    세면 매 바쁜 회차마다 "미실행 1건"이 보여 운영자가 즉시 알아볼 수 없게 된다.
+  - **넣지 않는 것**: 스크립트 본문(`ms_body`), 출력 전문, `SK`·`AK` 등 비밀값.
+  - **실패 격리**: 하트비트 쓰기가 실패해도 큐 수집/실행은 막지 않는다. 전 구간 try/catch 하고
+    실패 시 로컬 로그에만 남긴다. 단 **마지막 폴링 시각(로컬 상태 파일)은 KVS 쓰기 전에 갱신**
+    한다 — 워치독의 생존 판정이 KVS 쓰기 성공에 묶이면 안 된다.
+  - **조회 방법**
+    - 화면: `/{locale}/kvslist?kKey=<lssn>&kFactor=cqe_poll_heartbeat`
+    - API(SK 인증): `KVSGet kType kKey kFactor` → `kType=lssn`, `kKey=<lssn>`, `kFactor=cqe_poll_heartbeat`
+  - **검증**: `tests/Test-CqePollHeartbeat.ps1` (49개 단언) — 큐가 비었어도 기록, 배급 시
+    `queued`, API 실패 시 `error`, 미실행 건수/최대 대기 시간 값, 실행 후 대기 항목 제거,
+    실행 전 막힘 시 미실행 누적 증가, KVS 실패 격리, 라이브러리 부재 시 폴백, 값 스키마·비밀값 미포함.
 - **스케줄 필드의 의미 (`tMgmtScriptList`)** — giip 2561
   | 필드 | 의미 | 주의 |
   |---|---|---|

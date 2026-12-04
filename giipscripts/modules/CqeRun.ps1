@@ -67,6 +67,21 @@ if (-not (Get-Command Save-CqeExecLog -ErrorAction SilentlyContinue)) {
     function Get-CqeExecLogMsName { param($QueueObj) return "" }
 }
 
+# giip #7235: 폴링 하트비트(KVS). 이 라이브러리가 없거나 로드가 실패해도
+# CQE 실행 자체는 막지 않는다 - 아래 폴백 no-op 으로 대체한다.
+try {
+    . (Join-Path $LibDir "CqePollHeartbeat.ps1")
+} catch {
+    Write-GiipLog "WARN" "[CqeRun] CqePollHeartbeat.ps1 load failed (non-fatal): $($_.Exception.Message)"
+}
+if (-not (Get-Command Complete-CqePollPendingItem -ErrorAction SilentlyContinue)) {
+    function Complete-CqePollPendingItem {
+        param($Mslsn, [bool]$Executed = $true, [string]$Reason = "")
+        Write-GiipLog "WARN" "[CqeRun] Complete-CqePollPendingItem unavailable - pending tracking skipped (mslsn=$Mslsn)"
+        return $false
+    }
+}
+
 # 큐가 없으면 조용히 끝낸다(대부분의 실행이 이 경로다).
 if (-not (Test-Path $QueueFile)) {
     Write-GiipLog "INFO" "[CqeRun] No queue file. Nothing to run."
@@ -149,6 +164,8 @@ if ([string]::IsNullOrWhiteSpace($msBody)) {
     # 'finish' 만 있으면 "큐는 받았는데 실행 전에 막혔다"를 바로 알 수 있다.
     Save-CqeExecLog -Config $Config -Event "finish" -Mslsn $mslsn -MsName $msName `
         -ExitCode (-1) -DurationMs (0) -Success $false -ErrorSummary "empty ms_body" | Out-Null
+    # giip #7235: 실행 단계에 도달하지 못한 배급 = "미실행으로 돌려준 건수" 1건.
+    Complete-CqePollPendingItem -Mslsn $mslsn -Executed $false -Reason "empty ms_body" | Out-Null
     exit 0
 }
 
@@ -193,6 +210,9 @@ if (-not (Get-GiipScriptTypeInfo -Type $scriptType)) {
     Save-CqeExecLog -Config $Config -Event "finish" -Mslsn $mslsn -MsName $msName `
         -ExitCode (-1) -DurationMs (0) -Success $false `
         -ErrorSummary "unsupported script_type: $rawScriptType" | Out-Null
+    # giip #7235: 실행 단계에 도달하지 못한 배급 = "미실행으로 돌려준 건수" 1건.
+    Complete-CqePollPendingItem -Mslsn $mslsn -Executed $false `
+        -Reason "unsupported script_type: $rawScriptType" | Out-Null
     exit 1
 }
 
@@ -318,5 +338,10 @@ if ($outputTailKb -gt 0) {
         -ExitCode ([int]$execResult.ExitCode) -DurationMs $durationMs `
         -Success $false -ErrorSummary "cqeoutputtailkb=0 - cqeresult output skipped" | Out-Null
 }
+
+# giip #7235: 실행 단계에 도달했다 = "미실행"이 아니다. 대기 목록에서 제거한다.
+# (실행 자체가 실패한 경우도 '실행은 했다'는 사실이므로 미실행으로 세지 않는다.
+#  'finish' 이벤트의 success=false 로 구분된다.)
+Complete-CqePollPendingItem -Mslsn $mslsn -Executed $true | Out-Null
 
 if ($execResult.Success) { exit 0 } else { exit 1 }
