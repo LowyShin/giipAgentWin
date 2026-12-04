@@ -42,16 +42,16 @@ $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interac
 #     next one. With the default IgnoreNew policy the scheduler skips the new
 #     run while the old one is still "running", so a single hung run stopped
 #     the whole 5-minute cycle (see docs/task-scheduler-multiple-instances.md).
-#   -ExecutionTimeLimit 30 min  : the scheduler force-stops an instance that
+#   -ExecutionTimeLimit 50 min  : the scheduler force-stops an instance that
 #     runs longer than this. It is the second safety net behind the
-#     in-process lock (lib/ProcessLock.ps1 uses the same 30 minute threshold).
+#     in-process lock (lib/ProcessLock.ps1 uses the same 50 minute threshold).
 # Changing these settings on an EXISTING task needs an elevated
 # (Administrator) PowerShell -- see the note at the top of this script.
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances Parallel -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances Parallel -ExecutionTimeLimit (New-TimeSpan -Minutes 50)
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
 
-Write-Host "Task '$taskName' registered successfully to run every 5 minutes (MultipleInstances=Parallel, ExecutionTimeLimit=30 min)." -ForegroundColor Green
+Write-Host "Task '$taskName' registered successfully to run every 5 minutes (MultipleInstances=Parallel, ExecutionTimeLimit=50 min)." -ForegroundColor Green
 
 # ============================================================================
 # giip #2426: Register auto-discovery task (6-hour interval)
@@ -65,10 +65,10 @@ if (Test-Path $autoDiscoverScript) {
     # Run once at startup, then repeat every 6 hours
     $autoDiscoverTrigger = New-ScheduledTaskTrigger -Once -At "00:00" -RepetitionInterval (New-TimeSpan -Hours 6)
     Register-ScheduledTask -TaskName $autoDiscoverTaskName -Action $autoDiscoverAction -Trigger $autoDiscoverTrigger -Principal $principal -Settings $settings -Force
-    Write-Host "Task '$autoDiscoverTaskName' registered to run every 6 hours (MultipleInstances=Parallel, ExecutionTimeLimit=30 min)." -ForegroundColor Green
+    Write-Host "Task '$autoDiscoverTaskName' registered to run every 6 hours (MultipleInstances=Parallel, ExecutionTimeLimit=50 min)." -ForegroundColor Green
 } else {
     Write-Warning "giip-auto-discover-launcher.ps1 not found at $autoDiscoverScript. Auto-discovery task not registered."
 }
 
-Write-Host "Task registration complete (MultipleInstances=Parallel, ExecutionTimeLimit=30 min)." -ForegroundColor Green
+Write-Host "Task registration complete (MultipleInstances=Parallel, ExecutionTimeLimit=50 min)." -ForegroundColor Green
 Write-Host "NOTE: to change the settings of an existing task, run this script from an elevated (Administrator) PowerShell -- otherwise Set-ScheduledTask fails with 'Access denied' (0x80070005)." -ForegroundColor Yellow

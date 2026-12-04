@@ -24,7 +24,9 @@ $LibDir = Join-Path $ScriptDir "lib"
 # from ever starting a new process, so this code doesn't even get a chance
 # to run).
 $LockPath = Join-Path $ScriptDir "giipAgent3.lock"
-$StaleLockThresholdMinutes = 30
+# 50 min: above the sum of the default step timeouts (2190s). Keep in step with
+# TaskSchdReg.ps1 ExecutionTimeLimit - see docs/SPEC_AND_CHECKLIST.md 1.5.
+$StaleLockThresholdMinutes = 50
 
 # Load Libraries (MANDATORY ORDER)
 try {
@@ -294,6 +296,7 @@ switch ($lockResult.Status) {
     "KillFailed"          { Write-GiipLog "ERROR" $lockResult.Detail }
     "AcquiredKilledStale" { Write-GiipLog "WARN"  $lockResult.Detail }
     "AcquiredDeadProcess" { Write-GiipLog "WARN"  $lockResult.Detail }
+    "AcquiredReusedPid"   { Write-GiipLog "WARN"  $lockResult.Detail }
     default               { Write-GiipLog "INFO"  $lockResult.Detail }
 }
 if (-not $lockResult.ShouldProceed) {
@@ -305,6 +308,20 @@ if (-not $lockResult.ShouldProceed) {
 }
 
 Write-GiipLog "INFO" "=== giipAgent3.ps1 Started ==="
+
+# Startup housekeeping (after the lock is ours): record free commit/RAM, then
+# remove leftover agent processes of THIS install folder (hung instances older
+# than the stale threshold, step workers whose parent died). Never fatal - see
+# lib/ProcessCleanup.ps1.
+try {
+    . (Join-Path $LibDir "ProcessCleanup.ps1")
+    $startupConfig = $null
+    try { $startupConfig = Get-GiipConfig } catch { $startupConfig = $null }
+    Write-GiipStartupMemoryStatus -Config $startupConfig
+    Invoke-GiipAgentProcessCleanup -ScriptDir $ScriptDir -AgeThresholdMinutes $StaleLockThresholdMinutes
+} catch {
+    Write-GiipLog "WARN" "Startup housekeeping failed (non-fatal): $($_.Exception.Message)"
+}
 
 # 구 등록(wscript.exe + giipAgent3-silent.vbs)을 쓰는 머신 자동 전환. vbs 는 git pull 로 지워지는데
 # 옛 등록은 vbs 를 거쳐야 launcher 에 도달하므로, 전환 코드는 launcher 가 아니라 pull 이후에 실행되는
