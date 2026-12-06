@@ -1,4 +1,4 @@
-# tests/Test-GetCqeStatus.ps1 - giip #7235 단위 4
+﻿# tests/Test-GetCqeStatus.ps1 - giip #7235 단위 4
 #
 # 상태 조회(getCqeStatus.ps1 / lib/CqeStatus.ps1)가 LSSN 의 상태를 한 번에
 # 읽고 올바르게 판정하는지 검증한다.
