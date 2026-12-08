@@ -1,4 +1,4 @@
-# tests/Test-AzureCostSnapshotDate.ps1 - giip #7855
+﻿# tests/Test-AzureCostSnapshotDate.ps1 - giip #7855
 #
 # Azure 비용 스냅샷의 **날짜 귀속 모델**을 검증한다.
 #   1) 00:00 KST 실행 → 데이터 기준일 = 전날(KST), MonthToDate 가 가리키는 달 = 그 달
