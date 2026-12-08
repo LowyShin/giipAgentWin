@@ -1,4 +1,4 @@
-# GIIP Agent for Windows
+﻿# GIIP Agent for Windows
 
 **Version**: 3.0  
 **Release**: 2025-03-11  
@@ -253,8 +253,12 @@ Set-ScheduledTask -InputObject $t
    ```powershell
    # 수동 실행(최근 7일)
    .\giipscripts\azure-cost-put-win.ps1 -Days 7
-   # 매일 09:30 예약 작업 등록 (KST, UTC 자정 이후 안전마진 확보 목적 — giip 1919)
-   .\giipscripts\azure-cost-put-win.ps1 -Register -AtTime "09:30"
+   # 매일 00:00 예약 작업 등록 (KST) — giip #7855 (2026-12-08).
+   # 00:00 KST = 전날 15:00 UTC 이므로 스냅샷 행 날짜(= tKVS.kRegdt 의 UTC 날짜)이 "전날"이 되고,
+   # 그 행에는 전날 24:00 까지의 누적(그날 최종값)이 담긴다. 매달 1일 실행분은 전월 최종값을
+   # 전월 마지막 날 행에 적는다(giip #1919 의 월초 오염 재발 방지).
+   # 제약: 예약 시각은 09:00 KST 이전이어야 한다(그 이후면 행 날짜가 실행일이 된다).
+   .\giipscripts\azure-cost-put-win.ps1 -Register -AtTime "00:00"
    ```
 
 - 조회 페이지(giipv3): 서비스별 `/{locale}/azure-cost`, 리소스 그룹별 `/{locale}/azure-cost-rg`.
