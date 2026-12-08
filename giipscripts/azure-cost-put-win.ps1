@@ -4,6 +4,18 @@
 #           save as JSON, and push the summary to GIIP KVS (kFactor="azure_cost").
 # Runs    : Standalone / independent of giipAgent3.ps1 module chain.
 #           Register as its own daily Scheduled Task with -Register.
+# Schedule: Daily 00:00 KST (giip #7855, 2026-12-08) — 09:30 KST until then.
+# Row date: The snapshot row (tAzureCostSnapshot.lssn x collectedDate) is dated by
+#           tKVS.kRegdt, and giipdb runs on Azure SQL whose GETDATE() is UTC.
+#           00:00 KST = 15:00 UTC of the PREVIOUS day, so the row written by the
+#           00:00 run of day D+1 is dated D — the snapshot row for D holds the
+#           cost accumulated through the end of D (its final value).
+#           Same reason makes the 1st-of-month run finalise the PREVIOUS month
+#           (MonthToDate still belongs to the previous UTC month at 00:00 KST),
+#           instead of stamping last month's total onto the 1st (#1919 class).
+#           => Do NOT move the schedule to 09:00 KST or later: past that point
+#              the UTC date is the same day as the KST date and the row would be
+#              stamped with the run day instead of the data day.
 # Auth    : Uses the current 'az login' context, OR a service principal from
 #           giipAgent.cfg (az_client_id / az_client_secret / az_tenant_id).
 # API     : POST .../providers/Microsoft.CostManagement/query (works for MCA/EA/PAYG;
@@ -15,16 +27,21 @@
 [CmdletBinding()]
 param(
     [switch]$Register,               # Register a daily Scheduled Task and exit
-    [string]$AtTime = "09:30",       # Daily run time (for -Register). giip #1919 (2026-09-02): moved
-                                      # from 06:00 to 09:30 KST -- 06:00 KST = 21:00 UTC the PREVIOUS day,
-                                      # so on the 1st of every month the MonthToDate query (UTC calendar)
-                                      # hadn't rolled over yet and returned ~last month's total mislabeled
-                                      # as day-1 (see "월 경계 MonthToDate 미반영 버그" note near Query #1).
-                                      # 09:30 KST = 00:30 UTC, safely after the UTC-midnight rollover.
+    [string]$AtTime = "00:00",       # Daily run time (for -Register). giip #7855 (2026-12-08): moved
+                                      # from 09:30 to 00:00 KST. The run now finalises the PREVIOUS day:
+                                      # 00:00 KST = 15:00 UTC of the previous day, so (a) the snapshot row
+                                      # is dated the previous day (tKVS.kRegdt is UTC on Azure SQL) and
+                                      # (b) "MonthToDate" (UTC calendar) still belongs to the previous
+                                      # month on the 1st -> the 1st-of-month run closes the PREVIOUS month
+                                      # instead of stamping last month's total onto the 1st.
+                                      # The old 09:30 (= 00:30 UTC) schedule had the opposite property:
+                                      # after the UTC rollover, so the last day of a month was only ever
+                                      # captured as a 09:30 partial (see "월 경계" note near Query #1).
+                                      # CONSTRAINT: keep the run before 09:00 KST (see the header note).
     [string]$SubscriptionId,         # Target subscription (else cfg az_subscription / current)
     [int]$Days = 0,                  # Last N days (Custom); 0 = MonthToDate
                                       # WARNING (giip-762, 2026-07-26): -Days>0 with the default -Factor
-                                      # overwrites the SAME KVS coordinate the daily 09:30 job uses, which
+                                      # overwrites the SAME KVS coordinate the daily 00:00 job uses, which
                                       # hides the "월말 예상" projection card on azure-cost until the next
                                       # MonthToDate run. For ad-hoc/debug runs, pass a different -Factor
                                       # (e.g. azure_cost_test) instead of the production one.
@@ -57,6 +74,7 @@ $Global:BaseDir = $AgentRoot                                # so Get-GiipConfig 
 . (Join-Path $LibDir "Kvs.ps1")      # Invoke-GiipKvsPut
 . (Join-Path $LibDir "Mqe.ps1")            # giip #2604: Invoke-GiipMqLogPut (tMQLog 등록)
 . (Join-Path $LibDir "AzureCostReport.ps1") # giip #2604: Send-AzureCostDeltaReport (증감 계산·보고)
+. (Join-Path $LibDir "AzureCostSnapshotDate.ps1") # giip #7855: Get-AzureCostSnapshotDateContext (날짜 귀속)
 
 # --- Persistent run log for Task Scheduler diagnostics -----------------------
 $AzLogDir = Join-Path $AgentRoot "..\giipLogs\azure"
@@ -80,6 +98,11 @@ if ($Register) {
     $arg = "-NoProfile -WindowStyle Hidden -NonInteractive -ExecutionPolicy Bypass -File `"$self`""
     $action    = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arg
     $trigger   = New-ScheduledTaskTrigger -Daily -At $AtTime
+    # giip #7855 (2026-12-08): 00:00 실행은 PC 절전/종료로 누락될 수 있다 -> 기절 직후 즉시 실행
+    # (StartWhenAvailable) 으로 보완한다. 이 프로퍼티가 없는 Task Scheduler 빌드에서도 등록 자체가
+    # 실패하지 않도록 방어적으로 설정하고, 실패하면 WARN 만 남긴다(기존 동작 유지).
+    try { $trigger.StartWhenAvailable = $true }
+    catch { Write-TaskLog "WARN" "StartWhenAvailable 설정 실패(무시하고 등록 계속): $($_.Exception.Message)" }
     $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
     Write-TaskLog "INFO" "Registered Scheduled Task '$taskName' (daily at $AtTime)."
@@ -151,33 +174,82 @@ $subId   = $acct.id
 $subName = $acct.name
 
 # --- Resolve shared timeframe once (both axes use the same period) ------------
-# 월 경계 MonthToDate 미반영 버그 (giip #1919, 2026-09-02 discovered/fixed):
-# Cost Management's "MonthToDate" timeframe rolls over on the UTC calendar, not KST.
-# The daily job used to run at 06:00 KST = 21:00 UTC of the PREVIOUS day. On the 1st
-# of a month that means the MonthToDate query still executes before the UTC month
-# has rolled over, so it returns ~all of LAST month's accumulated cost -- which the
-# script then labels with TODAY's (the 1st's) date/collected_at. Evidence (raw JSON
-# properties.rows PreTaxCost sums, no reset across the boundary):
-#   azure_cost_..._20260730.json -> 964,949
-#   azure_cost_..._20260731.json -> 998,373
-#   azure_cost_..._20260801.json -> 1,044,589   (still climbing -- July's total, not a fresh August MTD)
-# Real-world impact: the live KVS 9/1 record carried ~all of August's cost
-# (total_pretax_cost=1,383,717.8157) mislabeled as September 1st, which fed
-# giipv3 azure-cost's "월말 예상" projection (total × days-in-month ÷ day-of-month,
-# spec §12.7) and inflated it to ~41.51M KRW (actual monthly run-rate: ~1.1-1.4M KRW).
-# Fix: move the daily schedule from 06:00 to 09:30 KST (= 00:30 UTC, safely after
-# the UTC-midnight rollover) -- see the -AtTime default below.
+# 【날짜 귀속 모델 (giip #7855, 2026-12-08)】
+# Cost Management 의 "MonthToDate" 는 KST 가 아니라 **UTC 달력** 기준으로 리셋된다.
+# 스냅샷 행(tAzureCostSnapshot.lssn × collectedDate) 의 날짜는 tKVS.kRegdt 에서 나오고
+# (pAzureCostSnapshotBuild.sql: CAST(k.kRegdt AS date)), giipdb 는 Azure SQL 이라 GETDATE()
+# 가 UTC 다. 이 두 사실이 00:00 KST 스케줄과 결합하면 날짜 귀속이 자동으로 맞는다:
+#
+#   실행 시각        UTC 시각        MonthToDate 가 가리키는 달   행에 찍히는 날짜   행이 담는 값
+#   ---------------  -------------  ----------------------------  ----------------  ---------------------
+#   12/07 00:00 KST  12/06 15:00    12월 (UTC)                    12/06             12/06 까지 누적
+#   12/31 00:00 KST  12/30 15:00    12월 (UTC)                    12/30             12/30 까지 누적
+#   01/01 00:00 KST  12/31 15:00    **12월 (UTC, 아직 리셋 전)**    **12/31**         **12월 전체 = 전월 최종**
+#   01/02 00:00 KST  01/01 15:00    1월 (UTC)                     01/01             01/01 까지 누적
+#
+# 즉 00:00 실행분은 "전날 데이터의 최종값"을 **전날 행**에 확정한다. 1일 00:00 실행분은 UTC 달이
+# 아직 넘어가지 않은 시점이라 **전월 최종값**을 **전월 마지막 날 행**에 적는다 -> #1919 류 오염
+# (전월 누적을 새 달 1일자로 찍는 것)이 구조적으로 재발하지 않는다.
+#
+# 【이전 모델(09:30 KST) — #1919 로 06:00 -> 09:30 이동】 은 UTC 자정 *이후* 에 실행해서 월
+# 리셋은 안전했으나, 그 결과 **월말일의 최종값이 09:30 시점(= 그날 09:30 까지 누적) 으로 굳어
+# 버렸다.** 실측(CSN 70335, 2026-10): 페이지 59,394.01 KRW(수집 10-31 09:30) vs Azure 직접 조회
+# 61,930.02 KRW — 그날 나머지 시간과 Azure 의 뒤늦은 반영분이 통째로 빠진 값. 00:00 으로 옮기면
+# 그날 24:00 까지(UTC 15:00 = KST 24:00) 누적치가 그날 행에 들어간다.
+#
+# 【제약】 예약 시각은 **09:00 KST 보다 이전**이어야 한다. 09:00 KST 이후(= 00:00 UTC 이후)로
+# 옮기면 UTC 날짜가 KST 날짜와 같아져 행 날짜가 "실행일"로 되돌아간다(위 표의 정합성이 깨진다).
+#
+# 【Azure 게시 지연 한계】 이 값은 Azure 가 그 시점까지 **게시한** 사용량만 담는다. 사용 발생 후
+# 게시까지 지연되는 분(보통 몇 시간, 드물게 하루 이상)은 그 날짜 행에 반영되지 않고, 다음 날
+# 00:00 실행분의 누적치(= 그 다음 날 행)에만 들어간다. 이 한계는 00:00 방식으로도 잡히지 않는다.
 $today = Get-Date
+# 데이터 기준일 = 이 push 의 **UTC 날짜** = tKVS.kRegdt 의 UTC 날짜 = 스냅샷 행(tAzureCostSnapshot.
+# collectedDate) 의 날짜. payload 의 collected_at 도 **데이터 기준일의 종료 시각**(24:00 KST)으로 찍어
+# **행 날짜와 payload 가 항상 일치**하게 한다 — 페이지 "월말 예상" 배수(그달 총일수 ÷ collected_at 의
+# 일, spec §12.7) 와 MQE 일일 증감 보고의 기준일이 모두 이 날짜에 물리므로, 여기서 어긋나면 배수로 튄다
+# (예: 1일 00:00 행에 전월 합계가 들어가면 ÷1 → 31배).
+#   00:00 KST(= 전날 15:00 UTC) 실행 → 데이터 기준일 = **전날 KST**(= 요구사항의 "전날") 이고,
+#   그 시각의 MonthToDate 값이 "전날 24:00(= 전날 15:00 UTC) 까지 누적" 과 정확히 일치한다.
+# 계산 로직은 lib/AzureCostSnapshotDate.ps1 의 Get-AzureCostSnapshotDateContext (순수 함수) 에 있고,
+# tests/Test-AzureCostSnapshotDate.ps1 이 월 경계(1일 00:00 → 전월 최종) 를 검증한다.
+$dateCtx   = Get-AzureCostSnapshotDateContext -RunTime $today
+$dataDate  = $dateCtx.DataDate
+$dataCutoff = $dateCtx.DataCutoffLocal
+# 실행 시각이 00:00 KST 가 아니면 MonthToDate(=지금까지 누적) 에 **다음 날 사용량** 이 섞인다.
+# 그 경우 구간을 데이터 기준일의 끝(데이터 기준일 24:00 KST) 으로 고정해 정확히 맞춘다.
+# (지연 실행 = 00:00 을 놓친 날의 복구 경로로도 그대로 쓸 수 있다 — 값이 00:00 실행분과 동일하다)
+$isLateRun    = $dateCtx.IsLateRun
+$isSafeWindow = $dateCtx.IsSafeWindow
+if ($isLateRun) {
+    if ($isSafeWindow) {
+        Write-TaskLog "WARN" ("예약 시각(00:00 KST)을 놓쳐 {0} 에 실행됨. 데이터 기준일 {1} 의 종료 시점(24:00 KST) 으로 구간을 고정해 정시 실행분과 같은 값을 계산한다." -f $today.ToString("yyyy-MM-dd HH:mm:ss"), $dataDate.ToString("yyyy-MM-dd"))
+    } else {
+        Write-TaskLog "WARN" ("예약 시각(00:00 KST)과 다른 시각에 실행됨 (실행 {0}). 실행 시각이 09:00 KST 이후라 UTC 날짜가 실행일과 같아져 데이터 기준일이 실행일({1}) 로 잡힌다 — '어제 값'을 '오늘 행'에 적으면 #1919 류 오염이 되므로 MonthToDate(구 09:30 동작) 그대로 계산하고 경고만 남긴다. 예약 시각을 09:00 KST 이전으로 되돌릴 것." -f $today.ToString("yyyy-MM-dd HH:mm:ss"), $dataDate.ToString("yyyy-MM-dd"))
+    }
+}
 if ($Days -gt 0) {
     $from = $today.AddDays(-$Days).ToString("yyyy-MM-ddT00:00:00+00:00")
     $to   = $today.ToString("yyyy-MM-ddT23:59:59+00:00")
     $timeframe  = "Custom"
     $timePeriod = @{ from = $from; to = $to }
     $periodDesc = "$from .. $to"
+    $periodLabel = "$from .. $to"
+} elseif ($dateCtx.UseFixedWindow) {
+    # 데이터 기준일의 [월 시작 ~ 그날 24:00 KST] 구간 = 그 시점의 MonthToDate 와 동일한 값.
+    # (월 시작은 UTC 달력 기준 — Cost Management 의 MonthToDate 리셋 기준과 동일)
+    # 구간 끝이 미래 시각이 되지 않음을 확인함(01:00~08:59 KST = 전날 16:00~23:00 UTC).
+    $from = $dateCtx.WindowFrom
+    $to   = $dateCtx.WindowTo
+    $timeframe  = "Custom"
+    $timePeriod = @{ from = $from; to = $to }
+    $periodDesc = "$from .. $to (데이터 기준일 종료시점 고정)"
+    $periodLabel = "MonthToDate"
 } else {
     $timeframe  = "MonthToDate"
     $timePeriod = $null
     $periodDesc = "MonthToDate"
+    $periodLabel = "MonthToDate"
 }
 
 $url = "https://management.azure.com/subscriptions/$subId/providers/Microsoft.CostManagement/query?api-version=2023-11-01"
@@ -291,13 +363,15 @@ if ($svcQ) {
     if ($iCost -lt 0) { Write-TaskLog "ERROR" "Unexpected response shape (no PreTaxCost column)."; exit 1 }
 
     # --- Save raw JSON (UTF-8, no BOM) — service-axis dump is the canonical raw ----
+    # 파일명은 **데이터 기준일**(전날) 기준 — 00:00 실행분이 만드는 산출물이므로 실행일보다
+    # 하루 앞선 날짜로 모인다(giip #7855). 실행 시각은 로그에 함께 남긴다.
     if (-not $OutFile) {
         $azDir = Join-Path $AgentRoot "..\giipLogs\azure"
         if (-not (Test-Path $azDir)) { New-Item -Path $azDir -ItemType Directory -Force | Out-Null }
-        $OutFile = Join-Path $azDir ("azure_cost_{0}_{1}.json" -f $subId, $today.ToString("yyyyMMdd"))
+        $OutFile = Join-Path $azDir ("azure_cost_{0}_{1}.json" -f $subId, $dataDate.ToString("yyyyMMdd"))
     }
     [System.IO.File]::WriteAllText($OutFile, $rawJson, $utf8NoBom)
-    Write-TaskLog "INFO" "Saved raw cost JSON ($($rows.Count) service rows) -> $OutFile"
+    Write-TaskLog "INFO" "Saved raw cost JSON ($($rows.Count) service rows) -> $OutFile (데이터 기준일 $($dataDate.ToString('yyyy-MM-dd')), 실행 $($today.ToString('yyyy-MM-dd HH:mm:ss')))"
 } else {
     Write-TaskLog "WARN" "ServiceName query failed after retries; attempting carry-forward from last KVS record (giip #1919)."
 }
@@ -477,7 +551,7 @@ if ($svcQ) {
 $summary = [PSCustomObject]@{
     subscription_id      = $subId
     subscription_name    = $subName
-    period               = $periodDesc
+    period               = $periodLabel
     currency             = $currency
     total_pretax_cost    = [math]::Round($total, 4)
     service_count        = $services.Count
@@ -485,7 +559,13 @@ $summary = [PSCustomObject]@{
     resource_group_count = $byResourceGroup.Count
     by_resource_group    = $byResourceGroup
     by_resource_group_service = $byResourceGroupService
-    collected_at         = $today.ToString("s")
+    # giip #7855: collected_at 은 이제 **스냅샷의 데이터 기준 시각**(= 데이터 기준일의 종료 시각,
+    # 24:00 KST) 이다. 실행 시각(다음 날 00:00)이 아니라 "이 값이 어느 날까지의 누적인가" 를 뜻한다.
+    #   - 스냅샷 행의 날짜(tAzureCostSnapshot.collectedDate = tKVS.kRegdt UTC 날짜)와 같은 날이 되고,
+    #   - 페이지 "월말 예상" 배수(그달 총일수 ÷ collected_at 의 일, spec §12.7)가 올바른 경과일수가 되며,
+    #   - MQE 일일 증감 보고의 기준일(= 보고 대상 날짜)이 하루의 사용량과 정확히 일치한다.
+    # 실제 push 시각은 tKVS.kRegdt(UTC) 와 수집 로그(azure_cost_task_*.log)에 남는다.
+    collected_at         = $dataCutoff.ToString("s")
 }
 # giip #1028/#1919: mark axis fields as carried-forward from an earlier run (429
 # exhausted today) so the KVS record is honest about *when* that data is from,
@@ -504,10 +584,21 @@ if ($rgSvcCollectionFailed) { $summary | Add-Member -NotePropertyName "by_resour
 # Get-PreviousAzureCostValue 는 내부 캐시가 있어, 위 carry-forward 경로에서 이미
 # 조회했다면 API 호출이 추가로 나가지 않는다.
 $prevSummaryForReport = $null
+$mqeReportSuppressed = $false
 if (-not $SkipMqeReport) {
     $prevSummaryForReport = Get-PreviousAzureCostValue
     if ($null -eq $prevSummaryForReport) {
         Write-TaskLog "WARN" "직전 KVS 레코드가 없어 일일 증감 보고는 '비교 불가'로 등록된다(최초 실행이거나 조회 실패). 0 으로 치지 않는다."
+    } else {
+        # giip #7855: 시각 기준 전환(09:30 → 00:00) 1회성 예외. 직전 레코드의 기준일이
+        # "이번 데이터 기준일의 전날"보다도 뒤라면(구 스케줄의 잔여 레코드) 두 값의 기준이 달라
+        # 증감이 성립하지 않는다 — 음수 증감(감소)을 보고하지 않고 그날 보고를 생략한다.
+        $prevCollectedAt = $null
+        try { $prevCollectedAt = [datetime]::Parse([string]$prevSummaryForReport.collected_at, [cultureinfo]::InvariantCulture) } catch { $prevCollectedAt = $null }
+        if ($prevCollectedAt -and $prevCollectedAt.Date -gt $dataDate.AddDays(-1)) {
+            $mqeReportSuppressed = $true
+            Write-TaskLog "WARN" ("직전 KVS 레코드의 기준일({0}) 이 이번 데이터 기준일({1}) 의 전날보다 뒤이다 — 시각 기준 전환(09:30 → 00:00) 1회성 예외이므로 이번 실행의 증감 보고를 생성하지 않는다." -f $prevCollectedAt.ToString("yyyy-MM-dd"), $dataDate.ToString("yyyy-MM-dd"))
+        }
     }
 }
 
@@ -515,15 +606,23 @@ if (-not $SkipMqeReport) {
 # tKVS 는 pAdmCleanTable(기본 34일)이 주기 삭제하고 KVSFactorLast 는 최신 1건만 준다.
 # 수동 재발송·사후 검증(giipscripts/azure-cost-report-mqe.ps1)이 쓸 원본을 남겨 둔다.
 try {
-    $summarySnapshot = Join-Path $AzLogDir ("azure_cost_summary_{0}_{1}.json" -f $Factor, $today.ToString("yyyyMMdd"))
+    # 파일명 = 데이터 기준일 (전날) — 스냅샷 행(tAzureCostSnapshot.collectedDate)과 같은 날짜 기준.
+    $summarySnapshot = Join-Path $AzLogDir ("azure_cost_summary_{0}_{1}.json" -f $Factor, $dataDate.ToString("yyyyMMdd"))
     [System.IO.File]::WriteAllText($summarySnapshot, ($summary | ConvertTo-Json -Depth 10), $utf8NoBom)
-    Write-TaskLog "INFO" "Saved summary snapshot -> $summarySnapshot"
+    Write-TaskLog "INFO" "Saved summary snapshot -> $summarySnapshot (데이터 기준일 $($dataDate.ToString('yyyy-MM-dd')))"
 } catch {
     Write-TaskLog "WARN" "Summary snapshot save failed: $($_.Exception.Message)"
 }
 
 # --- Push to GIIP KVS --------------------------------------------------------
-Write-TaskLog "INFO" "Pushing azure_cost to KVS (lssn=$($Config.lssn), total=$($summary.total_pretax_cost) $currency)."
+# 스냅샷 행 날짜는 push 시각의 UTC 날짜(tKVS.kRegdt → CAST(kRegdt AS date)) 로 정해지므로,
+# push 가 안전 창 밖으로 밀리면 행 날짜가 데이터 기준일과 달라진다(전일/전월 최종 확정 기능이
+# 동작하지 않음). push 직전에 실제 시각으로 확인해 남긴다.
+$pushUtcDate = (Get-Date).ToUniversalTime().Date
+if ($pushUtcDate -ne $dataDate) {
+    Write-TaskLog "WARN" ("KVS push 시각의 UTC 날짜({0}) 가 데이터 기준일({1}) 과 다르다 — 스냅샷 행 날짜가 실행일로 기록될 수 있다(전일/전월 최종 확정 미작동). 실행이 09:00 KST 이후로 밀렸는지 확인할 것." -f $pushUtcDate.ToString("yyyy-MM-dd"), $dataDate.ToString("yyyy-MM-dd"))
+}
+Write-TaskLog "INFO" ("Pushing azure_cost to KVS (lssn={0}, total={1} {2}, 데이터 기준일={3}, 실행={4})." -f $Config.lssn, $summary.total_pretax_cost, $currency, $dataDate.ToString("yyyy-MM-dd"), $today.ToString("yyyy-MM-dd HH:mm:ss"))
 $resp = Invoke-GiipKvsPut -Config $Config -Type "lssn" -Key "$($Config.lssn)" -Factor $Factor -Value $summary
 
 if ($resp -and ($resp.RstVal -eq "200" -or $resp.RstVal -eq 200)) {
@@ -573,6 +672,9 @@ if ($resp -and ($resp.RstVal -eq "200" -or $resp.RstVal -eq 200)) {
     # 등록 실패는 수집 실패가 아니므로 exit code 에는 영향을 주지 않는다(로그만 남긴다).
     if ($SkipMqeReport) {
         Write-TaskLog "INFO" "MQE 일일 증감 보고 건너뜀(-SkipMqeReport)."
+    } elseif ($mqeReportSuppressed) {
+        # giip #7855: 시각 기준 전환 1회성 예외 — 증감 보고 생략(위 WARN 에 사유 있음).
+        Write-TaskLog "INFO" "MQE 일일 증감 보고 생략(직전 레코드 기준일 비교 불가 — 시각 기준 전환 예외)."
     } else {
         try {
             # giip #4209: -Lang 비우면 Send-AzureCostDeltaReport 가 MqeSk(=수신 csn)의
