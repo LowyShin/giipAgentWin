@@ -312,6 +312,13 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
     | 등록 | `TaskSchdRegWatchdog.ps1` — Task Scheduler 작업 `GIIP Agent Watchdog (v1)`, 5분 주기 |
     | 실행 패턴 | `conhost.exe --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File giipWatchdog.ps1` |
     | 기존 파일 | `TaskSchdReg.ps1` / `giipAgent3-launcher.ps1` 는 **수정하지 않는다** |
+  - **저장 인코딩 (필수)**: 이 워치독과 상태 조회 스크립트는 **Task Scheduler 가 띄우는
+    Windows PowerShell 5.1**에서 실행된다. 5.1 은 BOM 없는 `.ps1` 을 시스템 기본
+    코드페이지(한국어 Windows = 949)로 해독하므로, **한글이 들어 있는 `.ps1` 은 UTF-8 BOM
+    으로 저장해야 한다.** BOM 없이 저장하면 한글 리터럴이 깨져 **스크립트 파싱 오류로
+    아예 실행되지 않는다**(giip 7235 단위 5 라이브 검증에서 `lib/CqeStatus.ps1` 과
+    `tests/Test-GetCqeStatus.ps1` 이 이 형태로 실행 불가가 확인됐다).
+    같은 판정을 하는 도구: `giipdb/mgmt/check-ps1-bom.ps1` (BOM 없는 비ASCII `.ps1` 탐지).
   - **판정 (`Get-WatchdogDecision` — 순수 함수)**
     | 순서 | 조건 | 조치 |
     |---|---|---|
@@ -329,6 +336,11 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
     재기동(`Start-ScheduledTask "GIIP Agent Task (v3)"` 우선, 실패하면 등록된 작업과
     **같은 conhost --headless 패턴**으로 `giipAgent3-launcher.ps1` 직접 기동) →
     KVS 기록. 워치독 자신은 kill 대상에서 제외한다.
+  - **kill 대상 판별 기준**: `Win32_Process.CommandLine` 에 에이전트 진입점 스크립트가
+    **`-File` 인자로 실행된** 프로세스만 대상이다. 파일 이름이 단순히 언급만 되는 프로세스
+    (grep·편집기·다른 세션의 셸)는 대상이 아니다 — 2026-12-04 라이브 시험에서 단순 부분
+    문자열 일치로 정체 불명의 프로세스가 함께 종료된 것을 바로잡아 좁힌 기준이다.
+  - **kill 대상은 kill 직전에 PID·이름·명령줄을 로그와 KVS 기록(`killedTargets`)에 남긴다.**
   - **기록 (`kFactor='cqe_watchdog'`)** — `kType='lssn'` / `kKey=<lssn>`
     | 필드 | 의미 |
     |---|---|
@@ -354,10 +366,11 @@ giipAgent의 핵심 기능 리스트 및 기술적 상세 사양입니다.
     객체로 바꾼다(5.1 은 바꾸지 않는다). 시각을 문자열 비교로 판정하는 지시 채널이
     있어 `lib/Common.ps1` 의 `ConvertTo-GiipUtcIsoString` 으로 항상 UTC ISO-8601 로
     정규화한다(형식이 흔들리면 "이미 처리한 요청인가" 판정이 깨진다).
-  - **검증**: `tests/Test-GiipWatchdog.ps1` (81개 단언) — 판정 4단계, 프로세스 판별
-    (워치독 자신 제외), 하트비트 경과 시간, 오케스트레이션(멈춤→kill→재기동→기록),
-    정상 시 무조치·무기록, 지시 채널 처리·중복 방지, Dry run, 기록 payload 형식,
-    kill 이 예외를 던지지 않음, 재기동 폴백이 같은 conhost 패턴을 쓰는지.
+  - **검증**: `tests/Test-GiipWatchdog.ps1` (90개 단언) — 판정 4단계, 프로세스 판별
+    (워치독 자신 제외·`-File` 인자만 대상·이름만 언급하는 프로세스 제외),
+    하트비트 경과 시간, 오케스트레이션(멈춤→kill→재기동→기록),
+    정상 시 무조치·무기록, 지시 채널 처리·중복 방지, Dry run, 기록 payload 형식
+    (`killedTargets` 포함), kill 이 예외를 던지지 않음, 재기동 폴백이 같은 conhost 패턴을 쓰는지.
 - **상태 조회 (`getCqeStatus.ps1`) — giip 7235 (단위 4)**
   - **목적**: LSSN 별로 "에이전트 생존 / 마지막 실행 / 미실행 건수 / 최대 대기 시간 /
     워치독 최근 조치"를 **한 번에** 본다. 큐 데이터만으로는 "죽었다"와 "일이 없었다"를

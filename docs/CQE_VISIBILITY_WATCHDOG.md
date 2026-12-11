@@ -170,9 +170,15 @@ API/네트워크가 죽어 있어도 판정할 수 있어야 하기 때문이다
 
 1. **확인** — 두 신호가 모두 걸렸는지 재확인한다(단발 오탐 방지).
 2. **kill** — 에이전트 프로세스 트리를 강제 종료한다.
-   - 대상 판별: `Win32_Process` 의 `CommandLine` 에 에이전트 진입점(`giipAgent3.ps1` /
-     `giipAgentWorker.ps1` / `giipAgent3-launcher.ps1`)이 들어 있는 프로세스.
+   - 대상 판별: `Win32_Process` 의 `CommandLine` 에서 에이전트 진입점(`giipAgent3.ps1` /
+     `giipAgentWorker.ps1` / `giipAgent3-launcher.ps1`)이 **`-File` 인자로 실행된** 프로세스.
+     파일 이름이 단순히 언급만 되는 것(grep·편집기·다른 세션의 셸 등)은 대상이 아니다.
+     (2026-12-04 라이브 시험에서 단순 부분 문자열 일치로 정체 불명의 프로세스가
+     함께 종료된 것을 바로잡아 좁힌 기준이다. 실제 기동 형태는 모두 `-File` 이다 —
+     Task Scheduler 등록 작업은 `giipAgent3-launcher.ps1`, 워커는 `giipAgentWorker.ps1`.)
    - 워치독 자신(`giipWatchdog.ps1`)은 대상에서 제외한다.
+   - **kill 직전에 대상의 PID·이름·명령줄을 로그에 남긴다.** 무엇을 죽였는지
+     나중에 확인할 수 있어야 원인을 규명할 수 있다.
    - 종료: `taskkill.exe /PID <pid> /T /F` (자식 프로세스 트리 포함).
 3. **재기동** — 아래 순서로 시도한다.
    1. `Start-ScheduledTask -TaskName "GIIP Agent Task (v3)"` — **정본 경로**를 그대로 다시 건다.
@@ -200,6 +206,7 @@ API/네트워크가 죽어 있어도 판정할 수 있어야 하기 때문이다
   "lastPollAt": "2026-12-04T04:20:00Z",
   "ageSec": 1903,
   "killedPids": "1234,1235",
+  "killedTargets": "pid=1234 name=powershell.exe cmdline=powershell.exe -NoProfile -File \"C:\\...\\giipAgentWorker.ps1\" -StepName \"CqeGet\"",
   "restartMethod": "scheduled_task",
   "success": true,
   "error": ""
@@ -213,6 +220,7 @@ API/네트워크가 죽어 있어도 판정할 수 있어야 하기 때문이다
 | `lastPollAt` | 마지막 폴링 시각 |
 | `ageSec` | 마지막 폴링부터 경과 시간(초) |
 | `killedPids` | kill 한 PID 목록 |
+| `killedTargets` | kill 한 대상의 PID·이름·명령줄(200자 절단). kill 하지 않았으면 항목 자체가 없다 |
 | `restartMethod` | `scheduled_task` / `direct_launch` / `none` |
 | `success` | 조치 성공 여부 |
 | `error` | 실패 사유(있을 때만) |

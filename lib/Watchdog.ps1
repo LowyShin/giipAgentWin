@@ -75,6 +75,9 @@ $Global:GiipWatchdogDefaultStaleSec = 1800
 # kill 대상 판별에 쓰는 에이전트 진입점 스크립트 이름.
 #   저장소 폴더 이름(giipAgentWin)으로 판별하면 **워치독 자신**도 잡히므로
 #   스크립트 파일 이름으로만 판별한다.
+#   판별은 "이름이 mention 되는 것"이 아니라 **"-File <경로>" 인자로 실행된 것**만
+#   대상으로 한다(giip #7235 단위 5 라이브 검증에서 정체 불명의 프로세스가
+#   함께 종료된 것을 막기 위한 조건 - Test-GiipAgentCommandLine 참고).
 $Global:GiipWatchdogAgentScriptNames = @("giipAgent3.ps1", "giipAgentWorker.ps1", "giipAgent3-launcher.ps1")
 
 # ---------------------------------------------------------------------------
@@ -103,6 +106,15 @@ function Get-WatchdogConfigInt {
 # Test-GiipAgentCommandLine - 이 프로세스가 kill 대상인지 판별한다(순수 함수).
 #
 # 워치독 자신(giipWatchdog.ps1)은 항상 제외한다.
+#
+# 판별 기준(giip #7235 단위 5 라이브 검증에서 바로잡음):
+#   에이전트 스크립트 **이름이 단순히 언급만 되는 것**이 아니라 **"-File <경로>" 인자로
+#   실행된 프로세스**만 kill 대상으로 본다.
+#   예) kill 대상: powershell.exe -NoProfile -File "C:\...\giipAgentWorker.ps1" ...
+#        제외 대상: grep/편집기/다른 세션의 셸이 파일 이름만 mention 하는 경우
+#   이유: 2026-12-04 라이브 시험에서 kill 대상 판별이 단순 부분 문자열 일치여서
+#   정체 불명의 프로세스 2개가 함께 종료되었다. 이름만 mention 하는 프로세스를
+#   죽이면 조사 중인 다른 세션까지 함께 죽을 수 있다.
 # ---------------------------------------------------------------------------
 function Test-GiipAgentCommandLine {
     param([string]$CommandLine)
@@ -110,7 +122,11 @@ function Test-GiipAgentCommandLine {
     if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $false }
     if ($CommandLine -like "*giipWatchdog*") { return $false }
     foreach ($name in $Global:GiipWatchdogAgentScriptNames) {
-        if ($CommandLine -like "*$name*") { return $true }
+        $escaped = [regex]::Escape($name)
+        # 따옴표 경로(공백 포함 가능)와 공백 없는 경로를 모두 허용한다.
+        # 끝의 (?![A-Za-z0-9_.]) 는 "giipAgent3.ps1.bak" 같은 다른 파일을 배제한다.
+        $pattern = '(?i)(-File\s+"[^"]*' + $escaped + '(?![A-Za-z0-9_.])|-File\s+\S*' + $escaped + '(?![A-Za-z0-9_.]))'
+        if ($CommandLine -match $pattern) { return $true }
     }
     return $false
 }
@@ -339,19 +355,73 @@ function Get-WatchdogDecision {
 }
 
 # ---------------------------------------------------------------------------
+# Format-WatchdogKillTargets - kill 대상의 상세(명령줄 포함)를 한 줄로 만든다.
+#
+# 반환: "pid=123 name=powershell.exe cmdline=... | pid=456 ..." 형태의 문자열.
+#   KVS 기록(cqe_watchdog)과 로그에 남겨 "무엇을 죽였는지"를 나중에 확인할
+#   수 있게 한다(giip #7235 단위 5 라이브 검증에서 정체 불명의 프로세스가
+#   함께 종료된 것을 확인 가능하게 만드는 것이 목적).
+# ---------------------------------------------------------------------------
+function Format-WatchdogKillTargets {
+    param(
+        $Processes = @(),
+        [int[]]$KilledPids = @()
+    )
+
+    $parts = @()
+    foreach ($p in @($Processes)) {
+        if ($null -eq $p) { continue }
+        $targetPid = 0
+        try { $targetPid = [int]$p.Pid } catch { continue }
+        if ($KilledPids -and ($KilledPids -notcontains $targetPid)) { continue }
+        $cmd = "$($p.CommandLine)"
+        if ($cmd.Length -gt 200) { $cmd = $cmd.Substring(0, 200) + "..." }
+        $parts += "pid=$targetPid name=$($p.Name) cmdline=$cmd"
+    }
+    return ($parts -join " | ")
+}
+
+# ---------------------------------------------------------------------------
 # Invoke-GiipAgentKill - 에이전트 프로세스 트리를 강제 종료한다.
 #
 # 반환: kill 한 PID 목록. 절대 throw 하지 않는다.
+# -Targets 를 주면 각 대상의 이름·명령줄을 kill **직전에** 로그에 남긴다.
 # ---------------------------------------------------------------------------
 function Invoke-GiipAgentKill {
-    param([int[]]$ProcessIds = @())
+    param(
+        [int[]]$ProcessIds = @(),
+        # kill 대상의 상세(Pid/Name/CommandLine). 있으면 로그에 남긴다.
+        $Targets = @()
+    )
 
     $killed = @()
-    if (-not $ProcessIds) { return $killed }
 
-    foreach ($target in $ProcessIds) {
+    $list = @()
+    foreach ($t in @($Targets)) {
+        if ($null -eq $t) { continue }
+        $targetPid = 0
+        try { $targetPid = [int]$t.Pid } catch { continue }
+        $list += [pscustomobject]@{ Pid = $targetPid; Name = "$($t.Name)"; CommandLine = "$($t.CommandLine)" }
+    }
+    if ($list.Count -eq 0) {
+        foreach ($p in @($ProcessIds)) {
+            if (-not $p) { continue }
+            $list += [pscustomobject]@{ Pid = [int]$p; Name = ""; CommandLine = "" }
+        }
+    }
+    if (-not $list) { return $killed }
+
+    foreach ($item in $list) {
+        $target = $item.Pid
         if (-not $target -or $target -eq $PID) { continue }
         try {
+            # kill 직전에 대상의 명령줄을 남긴다. 무엇을 죽였는지 나중에
+            # 확인할 수 있어야 한다(무관 프로세스가 함께 종료된 것을 재현할 수
+            # 있어야 원인 규명이 된다).
+            $cmd = "$($item.CommandLine)"
+            if ($cmd.Length -gt 300) { $cmd = $cmd.Substring(0, 300) + "..." }
+            Write-GiipLog "INFO" "[Watchdog] Kill target: pid=$target name=$($item.Name) cmdline=$cmd"
+
             # taskkill 의 stderr 를 2>&1 로 합치면 $ErrorActionPreference="Stop"
             # 에서 NativeCommandError 가 터져 종료 자체가 막힌다(giipAgent3.ps1
             # 의 워커 타임아웃 처리와 같은 이유). stderr 는 버리고 종료코드만
@@ -484,7 +554,9 @@ function Save-WatchdogRecord {
         [string]$KilledPids = "",
         [string]$RestartMethod = "none",
         [bool]$Success = $true,
-        [string]$Error = ""
+        [string]$Error = "",
+        # kill 대상의 상세(명령줄 포함). 있으면 기록에 함께 남긴다.
+        [string]$KilledTargets = ""
     )
 
     try {
@@ -509,6 +581,7 @@ function Save-WatchdogRecord {
             restartMethod = $RestartMethod
             success       = $Success
         }
+        if ($KilledTargets -and "$KilledTargets".Trim() -ne '') { $kValue['killedTargets'] = "$KilledTargets" }
         if ($Error -and "$Error".Trim() -ne '') { $kValue['error'] = "$Error" }
 
         $response = Invoke-GiipKvsPut -Config $Config -Type "lssn" -Key "$lssn" `
@@ -593,8 +666,10 @@ function Invoke-GiipWatchdog {
 
         # 4) kill
         $killed = @()
+        $killedTargets = ""
         if ($decision.KillProcessIds -and $decision.KillProcessIds.Count -gt 0) {
-            $killed = @(Invoke-GiipAgentKill -ProcessIds $decision.KillProcessIds)
+            $killed = @(Invoke-GiipAgentKill -ProcessIds $decision.KillProcessIds -Targets $processes)
+            $killedTargets = Format-WatchdogKillTargets -Processes $processes -KilledPids $killed
             # 스케줄러가 이전 인스턴스를 정리할 시간을 준다.
             try { Start-Sleep -Seconds 2 } catch {}
         }
@@ -609,7 +684,8 @@ function Invoke-GiipWatchdog {
         Save-WatchdogRecord -Config $Config -Action $decision.Action -Reason $decision.Reason `
             -Detail $decision.Detail -LastPollAt $lastPollAt -AgeSec $ageSec `
             -KilledPids $result.KilledPids -RestartMethod $restart.Method `
-            -Success ([bool]$restart.Success) -Error $restart.Error | Out-Null
+            -Success ([bool]$restart.Success) -Error $restart.Error `
+            -KilledTargets $killedTargets | Out-Null
 
         # 7) 지시 채널 처리 시각 기록 (같은 지시를 반복 실행하지 않게)
         if ($decision.Action -eq "restart_requested" -and $null -ne $request) {

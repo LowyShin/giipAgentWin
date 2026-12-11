@@ -90,6 +90,7 @@ try {
 
     # ---- 부수효과 스텁 (제품 코드의 판정 로직은 그대로 둔다) -------------
     $script:MockKillPids = @()
+    $script:MockKillTargets = @()
     $script:MockRestartCalls = @()
     $script:MockRecords = @()
     $script:MockProcesses = @()
@@ -101,8 +102,9 @@ try {
         return $script:MockProcesses
     }
     function Invoke-GiipAgentKill {
-        param([int[]]$ProcessIds = @())
+        param([int[]]$ProcessIds = @(), $Targets = @())
         $script:MockKillPids = @($ProcessIds)
+        $script:MockKillTargets = @($Targets)
         return @($ProcessIds)
     }
     function Invoke-GiipAgentRestart {
@@ -113,11 +115,12 @@ try {
     function Save-WatchdogRecord {
         param($Config, [string]$Action = "none", [string]$Reason = "none", [string]$Detail = "",
               [string]$LastPollAt = "", [int]$AgeSec = -1, [string]$KilledPids = "",
-              [string]$RestartMethod = "none", [bool]$Success = $true, [string]$Error = "")
+              [string]$RestartMethod = "none", [bool]$Success = $true, [string]$Error = "",
+              [string]$KilledTargets = "")
         $script:MockRecords += [pscustomobject]@{
             Action = $Action; Reason = $Reason; Detail = $Detail; LastPollAt = $LastPollAt
             AgeSec = $AgeSec; KilledPids = $KilledPids; RestartMethod = $RestartMethod
-            Success = $Success; Error = $Error
+            Success = $Success; Error = $Error; KilledTargets = $KilledTargets
         }
         return $true
     }
@@ -229,6 +232,15 @@ try {
     Assert-True "7) watchdog itself excluded" (-not (Test-GiipAgentCommandLine -CommandLine "powershell.exe -File C:\repo\giipWatchdog.ps1"))
     Assert-True "7) unrelated process not matched" (-not (Test-GiipAgentCommandLine -CommandLine "powershell.exe -File C:\other\script.ps1"))
     Assert-True "7) empty command line not matched" (-not (Test-GiipAgentCommandLine -CommandLine ""))
+    # 실제 기동 형태(따옴표 경로)도 kill 대상이어야 한다.
+    Assert-True "7) quoted path matched" (Test-GiipAgentCommandLine -CommandLine 'conhost.exe --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\Program Files\repo\giipAgent3-launcher.ps1"')
+    Assert-True "7) worker with quoted path matched" (Test-GiipAgentCommandLine -CommandLine 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\repo\giipAgentWorker.ps1" -StepName "CqeGet"')
+    # 이름만 mention 하는 프로세스는 kill 대상이 아니다(다른 세션을 함께 죽이지 않는다).
+    Assert-True "7) name-only mention not matched (grep)" (-not (Test-GiipAgentCommandLine -CommandLine 'bash.exe -c "grep -n giipAgent3.ps1 C:\repo\lib\Kvs.ps1"'))
+    Assert-True "7) name-only mention not matched (Get-Content)" (-not (Test-GiipAgentCommandLine -CommandLine 'powershell.exe -NoProfile -Command "Get-Content C:\repo\giipAgent3.ps1"'))
+    Assert-True "7) editor mention not matched" (-not (Test-GiipAgentCommandLine -CommandLine 'Code.exe --goto C:\repo\giipAgent3.ps1'))
+    # 확장자가 붙은 다른 파일은 대상이 아니다.
+    Assert-True "7) similar file name not matched" (-not (Test-GiipAgentCommandLine -CommandLine "powershell.exe -File C:\repo\giipAgent3.ps1.bak"))
 
     # --- 시나리오 8: 하트비트 경과 시간 계산 -------------------------------
     Write-Host ""
@@ -260,6 +272,9 @@ try {
         Assert-Eq "9) record reason" "heartbeat_stale" $script:MockRecords[0].Reason
         Assert-Eq "9) record restart method" "scheduled_task" $script:MockRecords[0].RestartMethod
         Assert-True "9) record age > 0" ($script:MockRecords[0].AgeSec -gt 0)
+        # kill 한 대상의 명령줄이 기록에 남는다(무엇을 죽였는지 나중에 확인 가능).
+        Assert-Match "9) record killedTargets has pid" 'pid=4242' "$($script:MockRecords[0].KilledTargets)"
+        Assert-Match "9) record killedTargets has command line" 'giipAgentWorker\.ps1' "$($script:MockRecords[0].KilledTargets)"
     }
 
     # --- 시나리오 10: 정상 -> 아무것도 하지 않는다 -------------------------
@@ -334,7 +349,8 @@ try {
     }
     $ok13 = Save-WatchdogRecord -Config $cfg -Action "kill_restart" -Reason "heartbeat_stale" `
         -Detail "age 2400s" -LastPollAt "2026-12-04T04:00:00Z" -AgeSec 2400 `
-        -KilledPids "4242,4243" -RestartMethod "scheduled_task" -Success $true
+        -KilledPids "4242,4243" -RestartMethod "scheduled_task" -Success $true `
+        -KilledTargets "pid=4242 name=powershell.exe cmdline=powershell.exe -File C:\x\giipAgent3.ps1"
     Assert-True "13) record saved" $ok13
     if ($script:MockKvsPayload) {
         Assert-Eq "13) kType" "lssn" $script:MockKvsPayload.Type
@@ -347,6 +363,7 @@ try {
         Assert-Eq "13) killedPids" "4242,4243" $v.killedPids
         Assert-Eq "13) restartMethod" "scheduled_task" $v.restartMethod
         Assert-Eq "13) success" $true $v.success
+        Assert-Match "13) killedTargets recorded" 'pid=4242' "$($v.killedTargets)"
         Assert-Match "13) ts is UTC ISO-8601" '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z' "$($v.ts)"
         Assert-True "13) no secret in value" (-not ("$($script:MockKvsPayload.Value | ConvertTo-Json -Compress -Depth 5)" -match 'sk-not-a-real-secret'))
     } else {
