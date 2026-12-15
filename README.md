@@ -264,6 +264,13 @@ Set-ScheduledTask -InputObject $t
 - 조회 페이지(giipv3): 서비스별 `/{locale}/azure-cost`, 리소스 그룹별 `/{locale}/azure-cost-rg`.
 - 상세 사양: `giipdb/docs/30_Specs/AZURE_COST_COLLECTOR_SPECIFICATION.md`(giipdb 저장소).
 
+## 🔗 GIIP·GAIA 관련 문서
+
+- **GAIA 소개와 시작 안내**: https://giip.littleworld.net/ko/gaia — 가입부터 첫 호출까지의 동선
+- **GAIA 에이전트 연결 문서**: https://giip.littleworld.net/gaia-setup.md — AI 에이전트가 읽고 연결하는 설정 문서
+- **GAIA 에이전트 사실 문서**: https://giip.littleworld.net/gair-agent.md
+- **신규 프로젝트 디플로이 가이드**: https://giip.littleworld.net/ko/guides/new-project-deploy
+
 ## 📞 지원
 
 - **GitHub**: https://github.com/LowyShin/giipAgentWin
